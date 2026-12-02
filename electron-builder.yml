@@ -5,10 +5,15 @@ directories:
 files:
   - dist/main/**/*
   - dist/preload/**/*
+  - dist/widget/**/*
   - dist/renderer/**/*
   - dist/Inter-LICENSE.txt
+  - dist/Lucide-LICENSE.txt
   - package.json
 asar: true
+extraResources:
+  - from: build/lumen.ico
+    to: lumen.ico
 npmRebuild: false
 win:
   target: nsis

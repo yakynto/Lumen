@@ -9,9 +9,9 @@ export class ProviderManager {
     }
     const caps = provider.capabilities
     if (caps.search !== Boolean(provider.search) || caps.auth !== Boolean(provider.auth)
-      || caps.playback !== Boolean(provider.playback)
-      || caps.seek !== Boolean(provider.playback?.seek)
-      || caps.volume !== Boolean(provider.playback?.setVolume)) {
+      || caps.playback !== Boolean(provider.playback || provider.mediaSource)
+      || caps.seek !== Boolean(provider.playback?.seek || provider.mediaSource?.seek)
+      || caps.volume !== Boolean(provider.playback?.setVolume || provider.mediaSource?.volume)) {
       throw new Error('Provider capabilities disagree with adapters')
     }
     this.providers.set(provider.id, provider)
@@ -24,7 +24,7 @@ export class ProviderManager {
   }
 
   list(): ProviderInfo[] {
-    return Array.from(this.providers.values(), ({ id, name, capabilities }) =>
-      ({ id, name, capabilities: { ...capabilities } }))
+    return Array.from(this.providers.values(), ({ id, name, capabilities, searchScope }) =>
+      ({ id, name, capabilities: { ...capabilities }, ...(searchScope && { searchScope }) }))
   }
 }

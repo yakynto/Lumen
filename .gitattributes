@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.ico binary
 *.wav binary
+*.jpg binary
+tests/fixtures/codecs/* binary

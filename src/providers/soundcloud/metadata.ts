@@ -1,0 +1,88 @@
+import type { Track } from '../../types/track'
+import { artworkUrl, publicLink } from './links'
+
+export interface WidgetSound {
+  id: number | string
+  title: string
+  user: { username: string }
+  duration: number
+  artwork_url: string | null
+  permalink_url: string
+  genre?: string
+  tag_list?: string
+  bpm?: number
+  publisher_metadata?: { artist: string }
+}
+
+export interface WidgetPlaylistSound extends Omit<WidgetSound, 'duration' | 'user'> {
+  duration: number | null
+  user: { username: string } | null
+}
+
+export const playlistTrackLimit = 1000
+
+export function playlistSound(raw: unknown): WidgetPlaylistSound | null {
+  if (!raw || typeof raw !== 'object') return null
+  const value = raw as Record<string, unknown>
+  const id = value.id
+  if ((typeof id !== 'string' && (typeof id !== 'number' || !Number.isSafeInteger(id))) || !/^\d{1,24}$/.test(String(id)) ||
+      typeof value.title !== 'string' || !value.title.trim() || value.title.length > 1000 ||
+      (value.kind !== undefined && value.kind !== 'track') || (value.sharing !== undefined && value.sharing !== 'public') ||
+      value.embeddable_by === 'none' || value.embeddable_by === 'me' || soundCloudMusicMetadata(value).recommendationPlayable === false) return null
+  try {
+    const username = (value.user as { username?: unknown } | null)?.username
+    const duration = value.duration
+    return { id: String(id), title: value.title.trim(), user: typeof username === 'string' && username.trim() && username.length <= 512
+      ? { username: username.trim() } : null, duration: typeof duration === 'number' && Number.isFinite(duration) && duration > 0 &&
+      duration <= Number.MAX_SAFE_INTEGER ? Math.round(duration) : null, artwork_url: artworkUrl(value.artwork_url),
+    permalink_url: publicLink(value.permalink_url, false), ...soundCloudMusicFields(value) }
+  } catch { return null }
+}
+
+export function fromPlaylistSound(value: unknown): Track | null {
+  const sound = playlistSound(value)
+  return sound && { providerId: 'soundcloud', trackId: String(sound.id), title: sound.title,
+    artist: sound.publisher_metadata?.artist ?? sound.user?.username ?? null, album: null, durationMs: sound.duration,
+    artwork: sound.artwork_url, metadata: { permalink: sound.permalink_url, ...soundCloudMusicMetadata({ ...sound }) } }
+}
+
+export function soundCloudMusicFields(raw: Record<string, unknown>): Partial<WidgetSound> {
+  const result: Partial<WidgetSound> = {}
+  if (typeof raw.genre === 'string' && raw.genre.trim() && raw.genre.length <= 160) result.genre = raw.genre.trim()
+  if (typeof raw.tag_list === 'string' && raw.tag_list.trim()) result.tag_list = raw.tag_list.trim().slice(0, 2048)
+  const bpm = typeof raw.bpm === 'number' || typeof raw.bpm === 'string' ? Number(raw.bpm) : NaN
+  if (bpm >= 40 && bpm <= 250) result.bpm = bpm
+  const artist = (raw.publisher_metadata as { artist?: unknown } | null)?.artist
+  if (typeof artist === 'string' && artist.trim() && artist.length <= 512) result.publisher_metadata = { artist: artist.trim() }
+  return result
+}
+
+export function soundCloudMusicMetadata(raw: Record<string, unknown>): Track['metadata'] {
+  const { genre, tag_list, bpm, publisher_metadata } = soundCloudMusicFields(raw)
+  return { ...(genre ? { genre } : {}), ...(tag_list ? { tags: tag_list } : {}), ...(bpm ? { bpm } : {}),
+    ...(publisher_metadata ? { artistCredit: publisher_metadata.artist } : {}),
+    ...((raw.policy === 'SNIP' || raw.policy === 'BLOCK' || raw.access === 'blocked' || raw.access === 'preview' ||
+      raw.streamable === false) ? { recommendationPlayable: false } : {}) }
+}
+
+// This boundary is also used by main before any remote metadata reaches SQLite.
+export function fromWidget(value: unknown): Track {
+  const sound = value as Partial<WidgetSound> | null
+  if (!sound || !['number', 'string'].includes(typeof sound.id) || !/^\d{1,24}$/.test(String(sound.id)) ||
+      typeof sound.title !== 'string' || !sound.title.trim() || sound.title.length > 1000 ||
+      typeof sound.user?.username !== 'string' || sound.user.username.length > 512 ||
+      typeof sound.duration !== 'number' || !Number.isFinite(sound.duration) || sound.duration < 0 ||
+      sound.duration > Number.MAX_SAFE_INTEGER) throw new Error('Некорректные метаданные SoundCloud.')
+  return { providerId: 'soundcloud', trackId: String(sound.id), title: sound.title, artist: sound.user.username,
+    album: null, durationMs: Math.round(sound.duration), artwork: artworkUrl(sound.artwork_url),
+    metadata: { permalink: publicLink(sound.permalink_url, false), ...soundCloudMusicMetadata(sound as Record<string, unknown>) } }
+}
+
+// Forward only the display and music fields accepted by fromWidget.
+export function displaySound(raw: unknown): WidgetSound | null {
+  try {
+    const track = fromWidget(raw)
+    return { id: track.trackId, title: track.title, user: { username: track.artist! }, duration: track.durationMs!,
+      artwork_url: track.artwork, permalink_url: String(track.metadata.permalink), ...soundCloudMusicFields(raw as Record<string, unknown>) }
+  } catch { return null }
+}

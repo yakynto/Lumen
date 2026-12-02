@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ProviderManager } from '../src/core/ProviderManager'
-import { migrate, openDatabase } from '../src/database/database'
+import { migrate, migrations, openDatabase } from '../src/database/database'
 import { TrackLibrary } from '../src/library/TrackLibrary'
 import { LocalProvider } from '../src/providers/LocalProvider'
 import { SoundCloudProvider } from '../src/providers/SoundCloudProvider'
 import { assetPath, assertRequest, entryURL } from '../src/main/security'
+import { parseDropPaths, parseLibraryAction } from '../src/main/libraryRequests'
 import { trackKey, type Track } from '../src/types/track'
 
 const song: Track = { providerId: 'local', trackId: '42', title: 'Орбита', artist: null, album: null,
@@ -47,9 +48,29 @@ describe('library and migrations', () => {
   })
 
   it('rolls back failed migration DDL and version together', () => {
-    expect(() => migrate(db, ['', 'CREATE TABLE pending(id INTEGER); INVALID SQL'])).toThrow()
+    expect(() => migrate(db, [...migrations, 'CREATE TABLE pending(id INTEGER); INVALID SQL'])).toThrow()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='pending'").get()).toBeUndefined()
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(1)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(migrations.length)
+  })
+
+  it('migrates an existing library and persists favorites and playlist membership', () => {
+    const old = new DatabaseSync(':memory:')
+    try {
+      migrate(old, migrations.slice(0, 1))
+      old.prepare("INSERT INTO tracks (provider_id, track_id, title, metadata) VALUES ('local', '42', 'Орбита', '{}')").run()
+      migrate(old)
+      const migrated = new TrackLibrary(old)
+      expect(migrated.snapshot().tracks[0]).toMatchObject({ title: song.title, favorite: false, addedOrder: null })
+      const id = migrated.apply({ kind: 'createPlaylist', name: 'Коллекция' })!
+      migrated.apply({ kind: 'favorite', track: song, value: true })
+      migrated.apply({ kind: 'playlistTrack', id, track: song, value: true })
+      migrated.apply({ kind: 'playlistTrack', id, track: song, value: true })
+      migrated.save(song)
+      expect(migrated.snapshot()).toMatchObject({ tracks: [{ favorite: true, addedOrder: 1 }],
+        playlists: [{ id, name: 'Коллекция', tracks: [{ providerId: 'local', trackId: '42' }] }] })
+      migrated.apply({ kind: 'playlistTrack', id, track: song, value: false })
+      expect(migrated.snapshot().playlists[0]?.tracks).toEqual([])
+    } finally { old.close() }
   })
 
   it('reads a real PCM file, deduplicates it and persists data across connections', async () => {
@@ -79,7 +100,7 @@ describe('providers', () => {
     const manager = new ProviderManager()
     manager.register(sc)
     expect(manager.get(sc.id)).toBe(sc)
-    expect(manager.list()[0]?.capabilities.playback).toBe(false)
+    expect(manager.list()[0]?.capabilities.playback).toBe(true)
     expect(() => manager.register(sc)).toThrow()
     expect(() => manager.get('unknown')).toThrow()
     expect(() => manager.register({ ...sc, id: 'test', capabilities: { ...sc.capabilities, auth: true } })).toThrow()
@@ -116,5 +137,13 @@ describe('desktop boundary', () => {
     expect(() => assertRequest(false, entryURL, [])).toThrow()
     expect(() => assertRequest(true, 'https://soundcloud.com', [])).toThrow()
     expect(() => assertRequest(true, entryURL, ['C:/private'])).toThrow()
+  })
+
+  it('rejects malformed mutations and non-absolute or device drop paths', () => {
+    expect(parseLibraryAction({ kind: 'createPlaylist', name: '  В дороге ' })).toEqual({ kind: 'createPlaylist', name: 'В дороге' })
+    expect(() => parseLibraryAction({ kind: 'favorite', track: { providerId: '..', trackId: '1' }, value: true })).toThrow()
+    expect(() => parseLibraryAction({ kind: 'playlistTrack', id: 1.2, track: song, value: true })).toThrow()
+    expect(() => parseDropPaths(['../Tone.wav'])).toThrow()
+    expect(() => parseDropPaths(['//?/pipe/test'])).toThrow()
   })
 })

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="aura" cx="50%" cy="49%" r="52%">
+      <stop offset="0" stop-color="#a52cff" stop-opacity=".76"/>
+      <stop offset=".25" stop-color="#7415c5" stop-opacity=".38"/>
+      <stop offset=".58" stop-color="#32105a" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#08050d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#4c087c"/>
+      <stop offset=".23" stop-color="#321056"/>
+      <stop offset=".49" stop-color="#b52fff"/>
+      <stop offset=".72" stop-color="#39105d"/>
+      <stop offset=".88" stop-color="#941fff"/>
+      <stop offset="1" stop-color="#39095f"/>
+    </linearGradient>
+    <filter id="blur" x="-35%" y="-35%" width="170%" height="170%">
+      <feGaussianBlur stdDeviation="38"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="#000"/>
+  <rect x="44" y="44" width="936" height="936" rx="244" fill="url(#aura)" filter="url(#blur)"/>
+  <rect x="42" y="42" width="940" height="940" rx="244" fill="none" stroke="url(#edge)" stroke-width="5"/>
+</svg>

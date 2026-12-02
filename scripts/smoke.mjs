@@ -9,18 +9,34 @@ const harness = join(profile, 'harness')
 await mkdir(harness)
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 await writeFile(join(harness, 'package.json'), JSON.stringify({ name: manifest.name, version: manifest.version, main: 'main.mjs' }))
-await writeFile(join(harness, 'main.mjs'), 'import ' + JSON.stringify(new URL('../tests/launch.mjs', import.meta.url).href))
-const env = { ...process.env, LUMEN_TEST_PROFILE: profile }
+const recommendations = process.argv.includes('--recommendations-live')
+const likesOnly = process.argv.includes('--soundcloud-likes')
+const soundCloud = process.argv.includes('--soundcloud') || process.argv.includes('--soundcloud-live') || recommendations || likesOnly
+const zapret = process.argv.includes('--zapret') || process.argv.includes('--zapret-live')
+const test = zapret ? '../tests/zapret-electron.mjs' : soundCloud ? '../tests/soundcloud-electron.mjs' : '../tests/launch.mjs'
+await writeFile(join(harness, 'main.mjs'), 'import ' + JSON.stringify(new URL(test, import.meta.url).href))
+const live = process.argv.includes('--soundcloud-live') || process.argv.includes('--zapret-live') || recommendations
+const env = { ...process.env, LUMEN_TEST_PROFILE: profile, LUMEN_TEST_LIVE: live ? '1' : '0',
+  LUMEN_TEST_RECOMMENDATIONS: recommendations ? '1' : '0' }
 delete env.ELECTRON_RUN_AS_NODE
-const child = spawn(electron, [harness],
-  { env, stdio: 'inherit', windowsHide: true })
-const timeout = setTimeout(() => child.kill(), 35000)
+async function launch(overrides, deadline) {
+  const child = spawn(electron, [harness], { env: { ...env, ...overrides }, stdio: 'inherit', windowsHide: true })
+  const timeout = setTimeout(() => child.kill(), deadline)
+  try {
+    return await new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', code => resolve(code ?? 1))
+    })
+  } finally { clearTimeout(timeout) }
+}
 try {
-  process.exitCode = await new Promise((resolve, reject) => {
-    child.once('error', reject)
-    child.once('close', code => resolve(code ?? 1))
-  })
+  if (!likesOnly) {
+    process.exitCode = await launch({ LUMEN_TEST_LIKES: '' }, zapret ? 115000 : recommendations ? 175000 : soundCloud ? 85000 : 35000)
+  }
+  if (!process.exitCode && soundCloud && !live) {
+    process.exitCode = await launch({ LUMEN_TEST_LIKES: 'import' }, 35000)
+    if (!process.exitCode) process.exitCode = await launch({ LUMEN_TEST_LIKES: 'restart' }, 30000)
+  }
 } finally {
-  clearTimeout(timeout)
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }

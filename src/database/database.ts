@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { win32 } from 'node:path'
 
 export const migrations = [
   `CREATE TABLE tracks (
@@ -19,6 +20,72 @@ export const migrations = [
      PRIMARY KEY (provider_id, track_id),
      FOREIGN KEY (provider_id, track_id) REFERENCES tracks(provider_id, track_id)
    ) STRICT;`,
+  `ALTER TABLE tracks ADD COLUMN added_order INTEGER;
+   ALTER TABLE tracks ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1));
+   CREATE INDEX tracks_added_order ON tracks(added_order);
+   CREATE TABLE playlists (
+     id INTEGER PRIMARY KEY,
+     name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80)
+   ) STRICT;
+   CREATE TABLE playlist_tracks (
+     id INTEGER PRIMARY KEY,
+     playlist_id INTEGER NOT NULL REFERENCES playlists(id),
+     provider_id TEXT NOT NULL,
+     track_id TEXT NOT NULL,
+     UNIQUE (playlist_id, provider_id, track_id),
+     FOREIGN KEY (provider_id, track_id) REFERENCES tracks(provider_id, track_id)
+   ) STRICT;
+   CREATE TABLE artwork (
+     hash TEXT PRIMARY KEY,
+     mime TEXT NOT NULL CHECK (mime IN ('image/jpeg', 'image/png', 'image/webp')),
+     bytes BLOB NOT NULL
+   ) STRICT;`,
+  `ALTER TABLE local_sources ADD COLUMN fingerprint TEXT;
+   ALTER TABLE local_sources ADD COLUMN file_identity TEXT;
+   ALTER TABLE local_sources ADD COLUMN media_type TEXT;
+   CREATE INDEX local_fingerprint ON local_sources(fingerprint);
+   ALTER TABLE tracks ADD COLUMN last_played INTEGER;`,
+  `ALTER TABLE playlists ADD COLUMN source_url TEXT;
+   CREATE UNIQUE INDEX playlists_source_url ON playlists(source_url) WHERE source_url IS NOT NULL;`,
+  `ALTER TABLE playlists ADD COLUMN description TEXT NOT NULL DEFAULT '' CHECK(length(description) <= 1000);
+   ALTER TABLE playlists ADD COLUMN cover_hash TEXT REFERENCES artwork(hash);
+   ALTER TABLE playlist_tracks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+   UPDATE playlist_tracks SET position=id;
+   CREATE INDEX playlist_order ON playlist_tracks(playlist_id, position);
+   CREATE TRIGGER playlist_append AFTER INSERT ON playlist_tracks WHEN NEW.position=0 BEGIN
+     UPDATE playlist_tracks SET position=(SELECT coalesce(max(position),0)+1 FROM playlist_tracks WHERE playlist_id=NEW.playlist_id)
+     WHERE id=NEW.id;
+   END;
+   CREATE TABLE listening_history (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL, listened_at INTEGER NOT NULL,
+     qualified INTEGER NOT NULL DEFAULT 1 CHECK(qualified IN (0,1)),
+     FOREIGN KEY(provider_id,track_id) REFERENCES tracks(provider_id,track_id) ON DELETE CASCADE
+   ) STRICT;
+   CREATE INDEX history_track ON listening_history(provider_id,track_id,listened_at);
+   INSERT INTO listening_history(provider_id,track_id,listened_at,qualified)
+     SELECT provider_id,track_id,last_played,0 FROM tracks WHERE last_played IS NOT NULL;
+   CREATE TABLE library_settings (id INTEGER PRIMARY KEY CHECK(id=1), history_enabled INTEGER NOT NULL CHECK(history_enabled IN (0,1))) STRICT;
+   INSERT INTO library_settings VALUES(1,1);
+   CREATE TABLE import_folders (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL COLLATE NOCASE UNIQUE
+   ) STRICT;`,
+  `CREATE TABLE app_preferences (
+     id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL CHECK(json_valid(value))
+   ) STRICT;`,
+  `CREATE TABLE recommendation_cache (
+     key TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, value TEXT NOT NULL CHECK(json_valid(value))
+   ) STRICT;
+   CREATE TABLE audio_features (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL, version TEXT NOT NULL,
+     value TEXT NOT NULL CHECK(json_valid(value)), PRIMARY KEY(provider_id,track_id),
+     FOREIGN KEY(provider_id,track_id) REFERENCES tracks(provider_id,track_id) ON DELETE CASCADE
+   ) STRICT;
+   CREATE TABLE recommendation_feedback (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL, recording TEXT NOT NULL,
+     value TEXT NOT NULL CHECK(json_valid(value)), PRIMARY KEY(provider_id,track_id)
+   ) STRICT;`,
+  `ALTER TABLE playlists ADD COLUMN source_artwork TEXT;`,
 ] as const
 
 export function migrate(db: DatabaseSync, steps: readonly string[] = migrations): void {
@@ -43,6 +110,7 @@ export function openDatabase(path: string): DatabaseSync {
   try {
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON')
     db.function('lumen_lower', { deterministic: true }, value => String(value).toLowerCase())
+    db.function('lumen_basename', { deterministic: true }, value => typeof value === 'string' ? win32.basename(value) : null)
     migrate(db)
     return db
   } catch (error) {
