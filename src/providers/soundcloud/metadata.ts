@@ -43,7 +43,8 @@ export function fromPlaylistSound(value: unknown): Track | null {
   const sound = playlistSound(value)
   return sound && { providerId: 'soundcloud', trackId: String(sound.id), title: sound.title,
     artist: sound.publisher_metadata?.artist ?? sound.user?.username ?? null, album: null, durationMs: sound.duration,
-    artwork: sound.artwork_url, metadata: { permalink: sound.permalink_url, ...soundCloudMusicMetadata({ ...sound }) } }
+    artwork: sound.artwork_url, metadata: { permalink: sound.permalink_url,
+      ...soundCloudMusicMetadata(value as Record<string, unknown>) } }
 }
 
 export function soundCloudMusicFields(raw: Record<string, unknown>): Partial<WidgetSound> {
@@ -59,8 +60,16 @@ export function soundCloudMusicFields(raw: Record<string, unknown>): Partial<Wid
 
 export function soundCloudMusicMetadata(raw: Record<string, unknown>): Track['metadata'] {
   const { genre, tag_list, bpm, publisher_metadata } = soundCloudMusicFields(raw)
+  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+  const playCount = count(raw.playback_count)
+  const likeCount = count(raw.likes_count) ?? count(raw.favoritings_count)
+  const publisher = raw.publisher_metadata as { language?: unknown } | null
+  const language = [raw.language, publisher?.language].find(value =>
+    typeof value === 'string' && value.trim() && value.length <= 64)
   return { ...(genre ? { genre } : {}), ...(tag_list ? { tags: tag_list } : {}), ...(bpm ? { bpm } : {}),
     ...(publisher_metadata ? { artistCredit: publisher_metadata.artist } : {}),
+    ...(typeof language === 'string' ? { language: language.trim() } : {}),
+    ...(playCount !== null ? { playCount } : {}), ...(likeCount !== null ? { likeCount } : {}),
     ...((raw.policy === 'SNIP' || raw.policy === 'BLOCK' || raw.access === 'blocked' || raw.access === 'preview' ||
       raw.streamable === false) ? { recommendationPlayable: false } : {}) }
 }

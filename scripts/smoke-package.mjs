@@ -86,7 +86,9 @@ try {
     const invalidLikes = await window.lumen.importSoundCloudLikes({
       id: crypto.randomUUID(), link: 'https://soundcloud.com/forss/flickermood', playlistId: null,
     })
-    const settings = await window.lumen.updateSettings({ minimizeToTray: true, language: 'en', scale: 110, animations: false })
+    const settings = await window.lumen.updateSettings({ minimizeToTray: true, language: 'en', scale: 110, animations: false, theme: 'light',
+      fullscreenStyle: 'ambient-glow', fullscreenBackgroundSource: 'theme',
+      fullscreenGlowIntensity: 74, fullscreenGlowSize: 140, fullscreenGlowBlur: 125 })
     return { heading, recommendationsHeading, recommendationMode: recommendations.mode, importDialog, likesLabel,
       invalidPlaylist, invalidLikes, status, settings }
   })()`)
@@ -102,14 +104,24 @@ try {
   assert.equal(initial.status.systemLogin, process.platform === 'win32')
   assert.deepEqual(initial.status.providers.map(item => item.id), ['local', 'soundcloud'])
   assert.equal(initial.settings.minimizeToTray, true)
+  assert.equal(initial.settings.fullscreenStyle, 'ambient-glow')
+  assert.equal(initial.settings.fullscreenBackgroundSource, 'theme')
+  assert.equal(initial.settings.fullscreenGlowIntensity, 74)
+  assert.equal(initial.settings.fullscreenGlowSize, 140)
+  assert.equal(initial.settings.fullscreenGlowBlur, 125)
   const restarted = await launch(`(async () => {
     ${ready}
     return { heading: document.querySelector('h1')?.textContent, settings: await window.lumen.settings(),
-      animations: document.documentElement.dataset.animations }
+      animations: document.documentElement.dataset.animations, theme: document.documentElement.dataset.theme,
+      background: getComputedStyle(document.documentElement).backgroundColor,
+      startupPalette: [...document.styleSheets].find(sheet => sheet.href?.endsWith('/startup-theme.css'))?.cssRules[0]?.cssText }
   })()`)
   assert.equal(restarted.heading, 'Home')
   assert.deepEqual(restarted.settings, initial.settings)
   assert.equal(restarted.animations, 'false')
+  assert.equal(restarted.theme, 'light')
+  assert.equal(restarted.background, 'rgb(245, 245, 247)')
+  assert.match(restarted.startupPalette, /color-scheme: light/)
   assert.equal(restarted.settings.autoplay, false)
   const zapret = await launch(`(async () => {
     ${ready}

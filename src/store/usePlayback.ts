@@ -49,14 +49,6 @@ useLibrary.subscribe((state, previous) => {
     const settings = usePreferences.getState()
     restoreSession(playback, raw, state.library.tracks.filter(track => providerEnabled(track.providerId)), settings)
     ready = true
-    if (settings.autoplay) {
-      const restored = currentTrack(playback.state())
-      if (restored && canPlay(restored)) void playback.resume()
-      else {
-        const first = playback.state().queue.find(entry => canPlay(entry.track))
-        if (first) void playback.start(first.id)
-      }
-    }
   } else playback.reconcile(state.library.tracks.filter(track => providerEnabled(track.providerId)))
 })
 

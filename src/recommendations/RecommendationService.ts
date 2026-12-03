@@ -7,19 +7,38 @@ import type { AudioAnalysisService } from './AudioAnalysisService'
 import { MusicTasteProfile } from './MusicTasteProfile'
 import type { RecommendationCache } from './RecommendationCache'
 import { day, type ChartSelection, type RegionalTrendingService } from './RegionalTrendingService'
-import { musicFeatures, TrackSimilarityService, type MusicFeatures } from './TrackSimilarityService'
-import { artistKey, matchesRecording, recordingKey } from './recordings'
+import { highSimilarity, minimumSimilarity, musicFeatures, TrackSimilarityService, type MusicFeatures } from './TrackSimilarityService'
+import type { AcousticFeatures } from './acousticFeatures'
+import { artistKey, matchesChartRecording, matchesRecording, recordingKey } from './recordings'
+import { trackPopularity } from './trackPopularity'
 
 const resultLimit = 36
+const artistWindow = 20
+const artistLimit = 3
 const retryDelay = 10 * 60_000
 const displayKey = 'displayed'
+const applePoolKey = 'popular-apple'
+const chartLimit = 20
+const regionalKey = 'regional-evidence'
 const emptySelection: RecommendationResult = { tracks: [], mode: 'popular', source: null, stale: false, limited: true }
 
-interface Scored { track: Track; score: number; direction: number }
-interface PersonalPool { signature: string; tracks: Scored[]; evidence: number; limited: boolean; moreAudio: boolean }
+interface Reasons {
+  similarity: number
+  closest: Omit<NonNullable<ReturnType<MusicTasteProfile['match']>>['closest'], 'seed'> & { seed: string }
+  preference: Omit<ReturnType<MusicTasteProfile['preference']>, 'score'> & { score: number; recent: number; feedback: number }
+  popularity: ReturnType<typeof trackPopularity>
+}
+interface Scored { track: Track; score: number; direction: number; reasons?: Reasons; chartRank?: number }
+interface PersonalPool { signature: string; tracks: Scored[]; limited: boolean; moreAudio: boolean }
 interface PopularPool { source: ChartSource; tracks: Scored[]; limited: boolean }
 interface Inputs { saved: LibraryTrack[]; likes: LibraryTrack[]; signature: string; catalogs: string[] }
-interface PreparedTaste { profile: MusicTasteProfile; hasAcoustic: boolean; remainingBudget: number; limited: boolean; moreAudio: boolean }
+interface PreparedTaste {
+  seeds: { track: Track; music: MusicFeatures }[]
+  hasAcoustic: boolean
+  remainingBudget: number
+  limited: boolean
+  moreAudio: boolean
+}
 
 interface Dependencies {
   tracks(): LibraryTrack[]
@@ -28,6 +47,7 @@ interface Dependencies {
   chartProvider: string
   search(query: string, providers: string[], signal: AbortSignal): Promise<SearchResult>
   available(track: Track, signal?: AbortSignal): Promise<boolean>
+  chartPlayable(track: Track, signal?: AbortSignal): Promise<'playable' | 'blocked' | 'error' | 'unknown'>
 }
 
 async function batches<T, R>(values: readonly T[], size: number, fn: (value: T) => Promise<R>): Promise<R[]> {
@@ -54,13 +74,20 @@ export class RecommendationService {
     const likes = saved.filter(track => track.favorite)
     const sources = likes.length ? saved.filter(track => track.favorite || !track.metadata.catalogOnly)
       .map(track => [trackKey(track), track.favorite, track.title, track.artist, track.metadata]).sort() : []
-    const signature = createHash('sha256').update(JSON.stringify([providers, sources])).digest('hex')
+    const signature = createHash('sha256').update(JSON.stringify(['ranking-v2', providers, sources])).digest('hex')
     return { saved, likes, signature, catalogs }
   }
 
   async get(request: RecommendationRequest): Promise<RecommendationResult> {
-    const displayed = this.cache.read<RecommendationResult>(displayKey)
+    const snapshot = this.cache.read<RecommendationResult>(displayKey)
+    const displayed = snapshot?.value.mode === 'popular' && ((snapshot.value.source && snapshot.value.source.provider !== 'appleMusic') ||
+      Date.now() - snapshot.at >= 3 * day) ? undefined : snapshot
     if (request === 'cached' || (request === 'normal' && displayed && Date.now() - displayed.at < day)) {
+      if (displayed?.value.source?.provider === 'appleMusic' && displayed.value.tracks.some(track => this.recentPlaybackFailure(track))) {
+        const pool = this.cache.read<PopularPool>(applePoolKey)
+        const tracks = await this.select(pool?.value.tracks ?? [], [], displayed.value.source)
+        return this.present({ ...displayed.value, tracks })
+      }
       return this.present(displayed?.value)
     }
     if (this.flight) return this.flight
@@ -86,14 +113,9 @@ export class RecommendationService {
     signal.throwIfAborted()
     const result = await this.rank(input)
     signal.throwIfAborted()
-    const expiredChart = result.stale && result.mode === 'popular' && displayed?.value.mode === 'popular'
-    const failedSelection = result.limited && !result.tracks.length && displayed?.value.tracks.length
-    if (displayed && (expiredChart || failedSelection)) {
-      const retained = { ...displayed.value, stale: true }
-      this.cache.write(displayKey, retained, displayed.at)
-      return this.present(retained)
-    }
-    if (result.tracks.length || !result.limited) this.cache.write(displayKey, result)
+    if (result.stale) this.cache.write(displayKey, result, displayed?.at ?? Date.now() - day)
+    else if (result.tracks.length || !result.limited) this.cache.write(displayKey, result)
+    else if (displayed) this.cache.write(displayKey, result, Math.min(displayed.at, Date.now() - day))
     return this.present(result)
   }
 
@@ -120,6 +142,11 @@ export class RecommendationService {
     this.cache.write('check:playback:' + trackKey(key), true)
   }
 
+  private recentPlaybackFailure(track: TrackKey) {
+    const failure = this.cache.read<boolean>('check:playback:' + trackKey(track))
+    return !!failure && Date.now() - failure.at < 30 * 60_000
+  }
+
   close() { clearTimeout(this.tasteTimer); this.lifetime.abort() }
 
   private exclusions(likes: Track[]) {
@@ -131,95 +158,89 @@ export class RecommendationService {
   }
 
   private async rank(input: Inputs): Promise<RecommendationResult> {
-    const personal = input.likes.length ? this.cache.read<PersonalPool>('personal')?.value : undefined
-    const current = personal?.signature === input.signature ? personal : undefined
-    const popular = this.deps.catalogs().includes(this.deps.chartProvider) ? this.cache.read<PopularPool>('popular') : undefined
-    const { ids, recordings, feedback } = this.exclusions(input.likes)
-    const recent = new Map(input.saved.map(track => [trackKey(track), track.lastPlayed]))
-    const recentRecordings = new Map<string, number>()
-    for (const track of input.saved) {
-      const key = recordingKey(track)
-      if (key && track.lastPlayed !== null) recentRecordings.set(key, Math.max(recentRecordings.get(key) ?? 0, track.lastPlayed))
+    if (input.likes.length) {
+      const personal = this.cache.read<PersonalPool>('personal')?.value
+      const current = personal?.signature === input.signature ? personal : undefined
+      return { tracks: await this.select(current?.tracks ?? [], input.likes), mode: 'personal', source: null,
+        stale: false, limited: !current || current.limited }
     }
-    const negative = feedback.slice(-40).map(item => musicFeatures(item.track))
-    const enabled = new Set(this.deps.providers())
-    const now = Date.now()
-    const rank = (items: Scored[]) => items.filter(({ track }) => enabled.has(track.providerId) &&
-      !ids.has(trackKey(track)) && !recordings.has(recordingKey(track))).map(item => {
-      const last = Math.max(recent.get(trackKey(item.track)) ?? 0, recentRecordings.get(recordingKey(item.track)) ?? 0)
-      const penalty = last ? 0.26 * Math.exp(-(now - last) / (4 * day)) : 0
-      const features = negative.length ? musicFeatures(item.track) : null
-      const dislike = features ? Math.max(0, ...negative.map(seed => this.similarity.compare(features, seed) - 0.72)) * 0.45 : 0
-      return { ...item, score: item.score - penalty - dislike }
-    })
-    const personalBudget = current ? current.evidence >= 3 ? resultLimit : current.evidence === 2 ? 8 : 4 : 0
-    const personalTracks = await this.select(rank(current?.tracks ?? []), personalBudget)
-    const popularTracks = personalBudget < resultLimit ? await this.select(rank(popular?.value.tracks ?? []),
-      resultLimit - personalTracks.length, personalTracks) : []
-    const tracks = [...personalTracks, ...popularTracks]
-    return { tracks, mode: personalTracks.length ? popularTracks.length ? 'mixed' : 'personal' :
-      personalBudget === resultLimit ? 'personal' : 'popular', source: popularTracks.length ? popular?.value.source ?? null : null,
-    stale: Boolean(popularTracks.length && popular && now - popular.at >= day),
-    limited: Boolean(current?.limited || (personalBudget < resultLimit && (!popular || popular.value.limited))) }
+    const popular = this.deps.catalogs().includes(this.deps.chartProvider) ? this.cache.read<PopularPool>(applePoolKey) : undefined
+    const tracks = await this.select(popular?.value.tracks ?? [], [], popular?.value.source)
+    return { tracks, mode: 'popular', source: tracks.length ? popular?.value.source ?? null : null,
+      stale: !!(tracks.length && popular && (this.trendFailed || Date.now() - popular.at >= day)),
+      limited: !popular || this.trendFailed || popular.value.limited }
   }
 
-  private async select(items: Scored[], limit: number, earlier: Track[] = []) {
-    if (!limit) return []
-    const byDirection = new Map<number, Scored[]>()
-    for (const item of items.sort((a, b) => b.score - a.score)) {
-      const group = byDirection.get(item.direction) ?? []
-      if (!byDirection.has(item.direction)) byDirection.set(item.direction, group)
-      group.push(item)
+  private recentPlays(saved: readonly LibraryTrack[]) {
+    const plays = new Map<string, number>()
+    const recordings = new Map<string, number>()
+    for (const track of saved) {
+      if (track.lastPlayed === null) continue
+      plays.set(trackKey(track), track.lastPlayed)
+      const recording = recordingKey(track)
+      if (recording) recordings.set(recording, Math.max(recordings.get(recording) ?? 0, track.lastPlayed))
     }
-    const artists = new Map<string, number>()
-    const ids = new Set(earlier.map(trackKey)), recordings = new Set(earlier.map(recordingKey).filter(Boolean))
-    for (const track of earlier) {
-      const artist = artistKey(track)
-      if (artist) artists.set(artist, (artists.get(artist) ?? 0) + 1)
+    const now = Date.now()
+    return (track: Track) => {
+      const last = Math.max(plays.get(trackKey(track)) ?? 0, recordings.get(recordingKey(track)) ?? 0)
+      return last ? Math.exp(-Math.max(0, now - last) / (4 * day)) : 0
     }
+  }
+
+  private async select(items: Scored[], likes: Track[], source?: ChartSource) {
+    const { ids, recordings } = this.exclusions(likes)
+    const enabled = new Set(this.deps.providers())
+    const pending = items.filter(({ track }) => enabled.has(track.providerId)).map(item =>
+      ({ ...item, id: trackKey(item.track), recording: recordingKey(item.track), artist: artistKey(item.track) }))
     const result: Track[] = []
-    for (const cap of [1, 2]) {
-      const groups = [...byDirection.values()].map(group => group.slice())
-      while (result.length < limit && groups.some(group => group.length)) {
-        for (const group of groups) {
-          while (group.length && result.length < limit) {
-            const { track } = group.shift()!
-            const key = trackKey(track), recording = recordingKey(track), artist = artistKey(track)
-            if (ids.has(key) || recordings.has(recording) || (artists.get(artist) ?? 0) >= cap) continue
-            if (!await this.deps.available(track)) continue
-            ids.add(key)
-            if (recording) recordings.add(recording)
-            if (artist) artists.set(artist, (artists.get(artist) ?? 0) + 1)
-            result.push(track)
-            break
-          }
-        }
+    const recentArtists: string[] = []
+    const directions = new Map<number, number>()
+    while (result.length < (source?.provider === 'appleMusic' ? chartLimit : resultLimit)) {
+      let best = -1, finalScore = -Infinity, diversity = 0, repeats = 0
+      for (const [index, item] of pending.entries()) {
+        if (ids.has(item.id) || recordings.has(item.recording)) continue
+        const artistRepeats = item.artist ? recentArtists.filter(artist => artist === item.artist).length : 0
+        if (artistRepeats >= artistLimit) continue
+        const directionRepeats = directions.get(item.direction) ?? 0
+        const variety = 0.75 / (1 + artistRepeats) + 0.25 / (1 + directionRepeats)
+        const score = (source ? 0.95 : 1) * item.score + 0.05 * variety
+        if (score <= finalScore) continue
+        best = index
+        finalScore = score
+        diversity = variety
+        repeats = artistRepeats
       }
+      if (best < 0) break
+      const [item] = pending.splice(best, 1)
+      const { track, id, recording, artist, direction, reasons, chartRank } = item!
+      if (source?.provider === 'appleMusic' ? this.recentPlaybackFailure(track) || await this.deps.chartPlayable(track) !== 'playable' :
+          !await this.deps.available(track)) continue
+      ids.add(id)
+      if (recording) recordings.add(recording)
+      recentArtists.push(artist)
+      if (recentArtists.length >= artistWindow) recentArtists.shift()
+      directions.set(direction, (directions.get(direction) ?? 0) + 1)
+      result.push(track)
+      console.debug('[recommendations]', { track: id, position: result.length,
+        ...(reasons ?? { similarity: null, source, chartRank: chartRank ?? null }), diversity, artistRepeats: repeats, finalScore })
     }
     return result
   }
 
   private async update(input: Inputs, force: boolean, signal: AbortSignal) {
     this.cache.pruneChecks(Date.now() - 45 * day)
+    if (!input.likes.length) {
+      if (input.catalogs.includes(this.deps.chartProvider)) await this.updateTrending(force, signal)
+      return
+    }
     const previous = this.cache.read<PersonalPool>('personal')
     const due = previous?.value.signature !== input.signature || force || previous.value.moreAudio ||
       Date.now() - previous.at >= (previous.value.limited ? retryDelay : day)
-    let personal = previous?.value.signature === input.signature ? previous.value : undefined
-    const earlyTrend = input.likes.length < 3 && input.catalogs.includes(this.deps.chartProvider)
-      ? this.updateTrending(force, this.lifetime.signal) : undefined
-    try {
-      if (input.likes.length && due && (force || this.personalFailure.signature !== input.signature || Date.now() > this.personalFailure.until)) {
-        personal = await this.updatePersonal(input, previous?.value.tracks ?? [], signal)
-        signal.throwIfAborted()
-        this.cache.write('personal', personal)
-        this.personalFailure = { signature: input.signature, until: personal.limited && !personal.moreAudio ? Date.now() + retryDelay : 0 }
-      }
-      signal.throwIfAborted()
-      if (earlyTrend) await earlyTrend
-      else if ((personal?.evidence ?? 0) < 3 && input.catalogs.includes(this.deps.chartProvider)) {
-        await this.updateTrending(force, this.lifetime.signal)
-      }
-    } finally { await earlyTrend }
+    if (!due || (!force && this.personalFailure.signature === input.signature && Date.now() < this.personalFailure.until)) return
+    const personal = await this.updatePersonal(input, previous?.value.tracks ?? [], signal)
+    signal.throwIfAborted()
+    this.cache.write('personal', personal)
+    this.personalFailure = { signature: input.signature, until: personal.limited && !personal.moreAudio ? Date.now() + retryDelay : 0 }
   }
 
   private prepareTaste(input: Inputs): Promise<PreparedTaste> {
@@ -239,24 +260,24 @@ export class RecommendationService {
     const signalForSearch = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
     const seeds = input.likes.slice(0, 200)
     const seedTags = new Map<string, Track>()
-    const enrich = seeds.filter(track => !track.metadata.genre && !track.metadata.tags && input.catalogs.includes(track.providerId)).slice(0, 12)
+    const enrich = seeds.filter(track => !track.metadata.genre && !track.metadata.tags && input.catalogs.includes(track.providerId)).slice(0, 20)
     await batches(enrich, 3, async track => {
       const key = trackKey(track)
       const cached = this.cache.read<Track | null>('check:metadata:' + key)
       if (cached && Date.now() - cached.at < day) {
-        if (cached.value) seedTags.set(key, cached.value)
+        if (cached.value) seedTags.set(key, { ...track, metadata: { ...track.metadata, ...cached.value.metadata } })
         return
       }
       const page = await this.deps.search([track.artist, track.title].filter(Boolean).join(' ').slice(0, 200), [track.providerId], signalForSearch)
         .catch(() => null)
-      if (!page || page.failed.includes(track.providerId)) { limited = true; return }
+      if (!page || page.failed.includes(track.providerId) || page.degraded?.includes(track.providerId)) { limited = true; return }
       const exact = page.tracks.find(item => trackKey(item) === key)
       signal.throwIfAborted()
       this.cache.write('check:metadata:' + key, exact ?? null)
-      if (exact) seedTags.set(key, exact)
+      if (exact) seedTags.set(key, { ...track, metadata: { ...track.metadata, ...exact.metadata } })
     })
     const inputs = await batches(seeds, 24, track => this.audio.input(track))
-    const seedFeatures: MusicFeatures[] = []
+    const analyzed: PreparedTaste['seeds'] = []
     for (const [i, track] of seeds.entries()) {
       signal.throwIfAborted()
       const source = inputs[i]
@@ -266,30 +287,47 @@ export class RecommendationService {
         if (decodeBudget > 0) { decodeBudget--; acoustic = await this.audio.analyze(track, source, signal) }
         else moreAudio = true
       }
-      seedFeatures.push(musicFeatures(seedTags.get(trackKey(track)) ?? track, acoustic))
+      const enriched = seedTags.get(trackKey(track)) ?? track
+      analyzed.push({ track: enriched, music: musicFeatures(enriched, acoustic) })
     }
-    return { profile: new MusicTasteProfile(seedFeatures, this.similarity), hasAcoustic: seedFeatures.some(seed => Boolean(seed.acoustic)),
+    return { seeds: analyzed, hasAcoustic: analyzed.some(seed => Boolean(seed.music.acoustic)),
       limited, moreAudio, remainingBudget: decodeBudget }
   }
 
-  private async updatePersonal(input: Inputs, old: Scored[], signal: AbortSignal): Promise<PersonalPool> {
-    const { profile, hasAcoustic, limited: tasteLimited, moreAudio: tasteMoreAudio, remainingBudget } = await this.prepareTaste(input)
+  private async regionalChart(signal: AbortSignal) {
+    const cached = this.cache.read<ChartSelection | null>(regionalKey)
+    if (cached && Date.now() - cached.at < (cached.value ? day : retryDelay)) return cached.value
+    const chart = await this.charts.radioCharts(true, AbortSignal.any([signal, AbortSignal.timeout(16_000)])).catch(() => null)
     signal.throwIfAborted()
+    const regional = chart?.source.countries.length ? chart : null
+    this.cache.write(regionalKey, regional)
+    return regional
+  }
+
+  private async updatePersonal(input: Inputs, old: Scored[], signal: AbortSignal): Promise<PersonalPool> {
+    const { seeds, hasAcoustic, limited: tasteLimited, moreAudio: tasteMoreAudio, remainingBudget } = await this.prepareTaste(input)
+    signal.throwIfAborted()
+    const profile = new MusicTasteProfile(seeds, input.saved, this.similarity)
     let limited = tasteLimited, moreAudio = tasteMoreAudio, decodeBudget = remainingBudget
     const providerIds = new Set(this.deps.providers())
     const localCandidates = input.saved.filter(track => providerIds.has(track.providerId) &&
       (track.providerId === 'local' || !track.metadata.catalogOnly))
-    const prior = new Map(old.map(({ track }) => [trackKey(track), track]))
-    const { ids, recordings } = this.exclusions(input.likes)
-    const features = new Map<string, MusicFeatures>()
+    const { ids, recordings, feedback } = this.exclusions(input.likes)
+    const negative = feedback.slice(-40).map(item => musicFeatures(item.track))
+    const recent = this.recentPlays(input.saved)
+    const acousticFeatures = new Map<string, AcousticFeatures>()
     const signalForSearch = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
+    const useRegionalChart = input.catalogs.includes(this.deps.chartProvider)
+    const regionalTask = useRegionalChart ? this.regionalChart(signal) : Promise.resolve(null)
+    const popular = useRegionalChart ? this.cache.read<PopularPool>('popular') : undefined
     const queryTask = batches(profile.queries(), 3, async query => {
       if (!input.catalogs.length || signalForSearch.aborted) return []
       const page = await this.deps.search(query, input.catalogs, signalForSearch).catch(() => null)
-      if (!page || page.failed.length) limited = true
+      if (!page || page.failed.length || page.degraded?.length) limited = true
       return page?.tracks ?? []
     })
     let catalog: Track[][] = []
+    let regional: ChartSelection | null = null
     try {
       const candidates = localCandidates.filter(track => !ids.has(trackKey(track)))
       const inputs = await batches(candidates, 24, track => this.audio.input(track))
@@ -302,39 +340,64 @@ export class RecommendationService {
           if (decodeBudget > 0) { decodeBudget--; acoustic = await this.audio.analyze(track, source, signal) }
           else moreAudio = true
         }
-        features.set(trackKey(track), musicFeatures(track, acoustic))
+        if (acoustic) acousticFeatures.set(trackKey(track), acoustic)
       }
-    } finally { catalog = await queryTask }
+    } finally { [catalog, regional] = await Promise.all([queryTask, regionalTask]) }
     signal.throwIfAborted()
-    const artists = new Set(input.likes.map(artistKey).filter(Boolean))
-    const candidates = new Map([...prior.values(), ...localCandidates, ...catalog.flat()]
-      .map(track => [trackKey(track), track]))
+    limited ||= signalForSearch.aborted && input.catalogs.length > 0
+    const chartCandidates = popular?.value.source.countries.length && Date.now() - popular.at < day
+      ? popular.value.tracks.map(item => item.track) : []
+    const candidates = new Map<string, Track>()
+    for (const track of [...old.map(item => item.track), ...localCandidates, ...chartCandidates, ...catalog.flat()]) {
+      const key = trackKey(track)
+      candidates.set(key, { ...track, metadata: { ...candidates.get(key)?.metadata, ...track.metadata } })
+    }
     const scored: Scored[] = []
     for (const [key, track] of candidates) {
       if (ids.has(key) || recordings.has(recordingKey(track)) || !providerIds.has(track.providerId) || track.metadata.recommendationPlayable === false) continue
-      const { score, direction } = profile.match(features.get(key) ?? musicFeatures(track))
-      if (score >= 0.59) scored.push({ track, direction, score: score - (artists.has(artistKey(track)) ? 0.11 : 0) })
+      const features = musicFeatures(track, acousticFeatures.get(key))
+      const match = profile.match(features, track)
+      if (!match || match.score < minimumSimilarity) continue
+      const preference = profile.preference(track, features)
+      if (preference.unfamiliarLanguage && match.score < highSimilarity) continue
+      const regionalIndex = regional?.entries.findIndex(entry => matchesRecording(track, entry.title, entry.artist) > 0) ?? -1
+      const popularity = trackPopularity(track, regionalIndex < 0 ? null : regionalIndex + 1)
+      const replay = 0.32 * recent(track)
+      const hidden = Math.max(0, ...negative.map(seed => this.similarity.compare(features, seed) - 0.72)) * 0.45
+      const preferenceScore = Math.max(0, preference.score - replay - hidden)
+      const { seed, ...evidence } = match.closest
+      scored.push({ track, direction: match.direction,
+        score: 0.50 * match.score + 0.25 * preferenceScore + 0.20 * popularity.score,
+        reasons: { similarity: match.score, closest: { seed: trackKey(seed), ...evidence },
+          preference: { ...preference, score: preferenceScore, recent: replay, feedback: hidden }, popularity } })
     }
-    // Round-robin before availability checks so a single genre cannot exhaust the request budget.
-    const candidatesByDirection = profile.directions.map((_, direction) => scored.filter(item => item.direction === direction)
-      .sort((a, b) => b.score - a.score).slice(0, 52))
-    const selected: Scored[] = []
-    const pending: Scored[] = []
-    for (let index = 0; index < 52; index++) for (const group of candidatesByDirection) if (group[index]) pending.push(group[index]!)
-    const budget = pending.filter(item => item.track.providerId !== 'local').slice(0, 75)
+    scored.sort((a, b) => b.score - a.score)
+    const first: Scored[] = [], extra: Scored[] = []
+    const artists = new Map<string, number>()
+    for (const item of scored) {
+      if (item.track.providerId === 'local') continue
+      const artist = artistKey(item.track)
+      const count = artists.get(artist) ?? 0
+      if (artist) artists.set(artist, count + 1)
+      const priority = count < artistLimit * 2 ? first : extra
+      priority.push(item)
+    }
+    const budget = [...first, ...extra].slice(0, 75)
     const checks = await batches(budget, 4, async item => {
       signal.throwIfAborted()
       return await this.deps.available(item.track, signal) ? item : null
     })
-    selected.push(...pending.filter(item => item.track.providerId === 'local'), ...checks.filter(item => item !== null))
-    return { signature: input.signature, tracks: selected.slice(0, 375), evidence: profile.evidence, limited, moreAudio }
+    const available = new Set(checks.filter(item => item !== null))
+    return { signature: input.signature, tracks: scored.filter(item => item.track.providerId === 'local' || available.has(item))
+      .slice(0, 375), limited, moreAudio }
   }
 
   private trendFlight: Promise<void> | undefined
+  private trendFailed = false
 
   private async updateTrending(force: boolean, signal: AbortSignal) {
     if (this.trendFlight) return this.trendFlight
-    const cached = this.cache.read<PopularPool>('popular')
+    const cached = this.cache.read<PopularPool>(applePoolKey)
     const now = Date.now()
     if (!force && (now < this.trendRetry || (cached && now - cached.at < (cached.value.limited ? retryDelay : day)))) return
     const task = this.findTrending(cached, signal)
@@ -345,48 +408,47 @@ export class RecommendationService {
   private async findTrending(cached: { value: PopularPool; at: number } | undefined, lifetime: AbortSignal) {
     const signal = AbortSignal.any([lifetime, AbortSignal.timeout(105_000)])
     this.trendRetry = Date.now() + retryDelay
-    // Preserve a regional result on network failure. Global fallbacks are labeled separately when used.
-    for (const fetchChart of [() => this.charts.radioCharts(true, signal), () => this.charts.radioCharts(false, signal),
-      () => this.charts.communityChart(signal)]) {
-      const chart = await fetchChart().catch(() => null)
-      if (!chart || signal.aborted) continue
-      const pool = await this.resolveChart(chart, cached, signal)
-      if (pool.limited && cached && pool.tracks.length < cached.value.tracks.length) return
-      if (pool.tracks.length && !lifetime.aborted && (!cached?.value.source.countries.length || chart.source.countries.length ||
-          Date.now() - cached.at > 7 * day)) {
-        this.cache.write('popular', pool)
-        return
-      }
-      if (pool.limited && !pool.tracks.length) return
-      if (cached?.value.source.countries.length && Date.now() - cached.at <= 7 * day) return
-    }
+    this.trendFailed = true
+    const chart = await this.charts.appleCharts(signal).catch(() => null)
+    if (!chart?.source.countries.length || !chart.entries.length || signal.aborted) return
+    const pool = await this.resolveChart(chart, cached, signal)
+    if (lifetime.aborted || (pool.limited && !pool.tracks.length)) return
+    this.cache.write(applePoolKey, pool)
+    this.trendFailed = false
   }
 
-  private async resolveChart(chart: ChartSelection, cached: { value: PopularPool; at: number } | undefined,
+  private async resolveChart(chart: NonNullable<Awaited<ReturnType<RegionalTrendingService['appleCharts']>>>,
+    cached: { value: PopularPool; at: number } | undefined,
     signal: AbortSignal): Promise<PopularPool> {
     const result: Scored[] = []
     const known = cached?.value.tracks ?? []
     const provider = this.deps.chartProvider
     const genres = new Map<string, number>()
-    let limited = false
-    for (let i = 0; i < chart.entries.length && i < 76 && result.length < 37 && !signal.aborted; i += 4) {
-      const rows = await Promise.all(chart.entries.slice(i, i + 4).map(async (item, index) => {
-        const matching = (track: Track) => track.metadata.recommendationPlayable !== false &&
-          matchesRecording(track, item.title, item.artist)
+    const excluded = this.exclusions([])
+    let limited = chart.limited
+    for (let i = 0; i < chart.entries.length && result.length < 26 && !signal.aborted; i += 5) {
+      const rows = await Promise.all(chart.entries.slice(i, i + 5).map(async item => {
+        const matching = (track: Track) => track.providerId === provider && !excluded.ids.has(trackKey(track)) &&
+          !excluded.recordings.has(recordingKey(track)) && track.metadata.recommendationPlayable !== false &&
+          matchesChartRecording(track, item.title, item.artist, item.durationMs)
         const local = known.find(({ track }) => matching(track))?.track
         const page = await this.deps.search((item.artist + ' ' + item.title).slice(0, 200), [provider], signal).catch(() => null)
-        const failed = !page || page.failed.includes(provider)
+        const failed = !page || page.failed.includes(provider) || page.degraded?.includes(provider)
         const candidates = (page?.tracks ?? []).filter(matching).sort((a, b) =>
-          matchesRecording(b, item.title, item.artist) - matchesRecording(a, item.title, item.artist))
+          trackPopularity(b, null).score - trackPopularity(a, null).score)
         if (local && !candidates.some(candidate => trackKey(candidate) === trackKey(local))) candidates.unshift(local)
+        let uncertain = false
         for (const candidate of candidates.slice(0, 3)) {
-          if (await this.deps.available(candidate, signal)) {
+          const availability = await this.deps.chartPlayable(candidate, signal)
+          if (availability === 'playable') {
             // Preserve the verified chart credit on uploads whose account is a label or distributor.
             const track = { ...candidate, artist: item.artist, metadata: { ...candidate.metadata, artistCredit: item.artist } }
-            return { value: { track, direction: 0, score: 1 - (i + index) / 115 }, failed }
+            return { value: { track, direction: 0, score: 0.9 * item.score + 0.1 * trackPopularity(track, null).score,
+              chartRank: item.rank }, failed, uncertain }
           }
+          uncertain ||= availability === 'unknown'
         }
-        return { value: null, failed }
+        return { value: null, failed, uncertain }
       }))
       for (const { value } of rows) {
         if (!value || result.some(item => trackKey(item.track) === trackKey(value.track))) continue
@@ -395,7 +457,7 @@ export class RecommendationService {
         if (!genres.has(genre)) genres.set(genre, genres.size)
         result.push({ ...value, direction: genres.get(genre)! })
       }
-      if (rows.some(row => row.failed)) limited = true
+      if (rows.some(row => row.failed || row.uncertain)) limited = true
       if (rows.every(row => row.failed)) break
     }
     return { source: chart.source, tracks: result, limited: limited || signal.aborted }

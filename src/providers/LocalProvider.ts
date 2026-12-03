@@ -135,7 +135,7 @@ export class LocalProvider implements MusicProvider {
       metadata: { codec: format.codec ?? null, sampleRate: format.sampleRate ?? null,
         channels: format.numberOfChannels ?? null, year: common.year ?? null,
         genre: common.genre?.join(', ') || null, bpm: common.bpm ?? null, mood: common.mood ?? null, bitrate: format.bitrate ?? null,
-        extension: extension.slice(1).toLowerCase() },
+        ...(common.language ? { language: common.language } : {}), extension: extension.slice(1).toLowerCase() },
     }
     this.library.save(track, path, artwork, { fingerprint, identity, mime })
     return { track, duplicate: selected?.fingerprint === fingerprint }

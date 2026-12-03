@@ -16,6 +16,7 @@ import { SoundCloudPlaylistImport } from './SoundCloudPlaylistImport'
 import { SoundCloudLikesImport } from './SoundCloudLikesImport'
 import { SearchService } from '../services/SearchService'
 import { RecommendationService } from '../recommendations/RecommendationService'
+import { chartPlaybackAvailability, chartProbeCsp, chartProbeURL } from './chartPlaybackProbe'
 import { RecommendationCache } from '../recommendations/RecommendationCache'
 import { AudioAnalysisService } from '../recommendations/AudioAnalysisService'
 import { RegionalTrendingService } from '../recommendations/RegionalTrendingService'
@@ -31,6 +32,7 @@ import { chartLinks } from '../types/recommendations'
 import type { BatchImportResult } from '../types/library'
 import type { Track } from '../types/track'
 import { defaults, settingsWith, type AppSettings } from '../types/settings'
+import { ThemeManager } from '../themes/ThemeManager'
 import { importAudio } from '../services/importAudio'
 import { localTrackKey, parseDropPaths, parseLibraryAction, parseTrackKey, positiveId } from './libraryRequests'
 import { currentIdentity, openLocalFile } from '../services/localFile'
@@ -99,16 +101,24 @@ async function start(): Promise<void> {
     'Content-Type': contentType, 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff',
   } })
   protocol.handle('lumen', async request => {
+    if (request.method === 'GET' && request.url === chartProbeURL) {
+      return respond('<!doctype html><meta charset="utf-8"><script defer src="https://w.soundcloud.com/player/api.js"></script>', 'text/html; charset=utf-8', chartProbeCsp)
+    }
     if (request.method === 'GET' && request.url === 'lumen://widget/index.html') {
       return respond('<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/widget.css"><script defer src="https://w.soundcloud.com/player/api.js"></script><script defer src="/bridge.js"></script></head><body></body></html>', 'text/html', widgetCsp)
     }
     if (request.method === 'GET' && request.url === 'lumen://widget/widget.css')
-      return respond('body{margin:0;background:#06050A}iframe{display:block;border:0}', 'text/css', widgetCsp)
+      return respond('body{margin:0}iframe{display:block;border:0}', 'text/css', widgetCsp)
     if (request.method === 'GET' && request.url === 'lumen://widget/bridge.js')
       return respond(await readFile(join(root, '../widget/bridge.js')), 'text/javascript', widgetCsp)
     const id = audioTrackId(request.url)
     if (id) return enabled('local') ? serveAudio(request, id, library) : new Response(null, { status: 404 })
     if (request.method !== 'GET') return new Response(null, { status: 405 })
+    if (request.url === 'lumen://app/startup-theme.css') {
+      const response = respond(ThemeManager.startupCss(settings), 'text/css')
+      response.headers.set('Cache-Control', 'no-store')
+      return response
+    }
     const hash = artworkHash(request.url)
     if (hash) {
       const cover = library.artwork(hash)
@@ -149,6 +159,7 @@ async function start(): Promise<void> {
   const soundCloudAvailable = soundCloudAvailability(recommendationCache, request)
   const recommendations = new RecommendationService(recommendationCache, audioAnalysis, new RegionalTrendingService(request), {
     tracks: () => library.tracks(), chartProvider: 'soundcloud',
+    chartPlayable: chartPlaybackAvailability(recommendationCache, soundCloudAvailable),
     providers: () => providers.list().filter(provider => enabled(provider.id) && provider.capabilities.playback).map(provider => provider.id),
     catalogs: () => providers.list().filter(provider => enabled(provider.id) && provider.capabilities.playback &&
       provider.capabilities.search && provider.searchScope === 'catalog').map(provider => provider.id),
@@ -175,10 +186,14 @@ async function start(): Promise<void> {
     while (catalogResults.size > 5000) catalogResults.delete(catalogResults.keys().next().value!)
   }
 
+  const chrome = (tokens: ReturnType<typeof ThemeManager.resolve>['tokens']) => ({
+    color: tokens.titlebar, symbolColor: tokens.text, height: 38,
+  })
+  const initialTheme = ThemeManager.resolve(settings).tokens
   const window = new BrowserWindow({
     width: 1320, height: 820, minWidth: 680, minHeight: 540, show: false,
-    title: 'Lumen', backgroundColor: '#06050A', autoHideMenuBar: true,
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#0D0B14', symbolColor: '#F1EDF8', height: 38 },
+    title: 'Lumen', backgroundColor: initialTheme.bg, autoHideMenuBar: true,
+    titleBarStyle: 'hidden', titleBarOverlay: chrome(initialTheme),
     webPreferences: {
       preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, webviewTag: false,
@@ -221,6 +236,11 @@ async function start(): Promise<void> {
       settings.disabledProviders.includes('local') !== next.disabledProviders.includes('local')
     db.prepare(`INSERT INTO app_preferences(id,value) VALUES(1,?)
       ON CONFLICT(id) DO UPDATE SET value=excluded.value`).run(JSON.stringify(next))
+    if (settings.theme !== next.theme || settings.background !== next.background) {
+      const tokens = ThemeManager.resolve(next).tokens
+      window.setBackgroundColor(tokens.bg)
+      window.setTitleBarOverlay(chrome(tokens))
+    }
     settings = next
     hasSettings = true
     window.webContents.setZoomFactor(settings.scale / 100)
@@ -285,7 +305,7 @@ async function start(): Promise<void> {
   ipcMain.handle(channels.openChartSource, async (event, ...args: unknown[]) => {
     validate(event, args, 1)
     const [source] = args
-    if (source !== 'tuneping' && source !== 'listenbrainz') throw new Error('Unknown chart source')
+    if (source !== 'tuneping' && source !== 'listenbrainz' && source !== 'appleMusic') throw new Error('Unknown chart source')
     await shell.openExternal(chartLinks[source])
   })
   ipcMain.handle(channels.status, async (event, ...args: unknown[]) => {
@@ -483,6 +503,15 @@ async function start(): Promise<void> {
   ipcMain.handle(channels.updateLibrary, (event, ...args: unknown[]) => {
     validate(event, args, 1)
     const action = parseLibraryAction(args[0])
+    if (action.kind === 'removeFavorites') {
+      const removedFavorites = library.apply(action)!
+      if (removedFavorites > 0) recommendations.profileChanged()
+      return { library: library.snapshot(), removedFavorites }
+    }
+    if (action.kind === 'addTracksToPlaylists') {
+      const addedPlaylistTracks = library.apply(action)!
+      return { library: library.snapshot(), addedPlaylistTracks }
+    }
     if (action.kind === 'favoritePlaylist') {
       const addedFavorites = library.apply(action)!
       if (addedFavorites > 0) recommendations.profileChanged()
@@ -538,10 +567,29 @@ async function start(): Promise<void> {
     library.setPlaylistCover(id, { bytes, mime: 'image/png', hash: createHash('sha256').update(bytes).digest('hex') })
     return library.snapshot()
   })
-  ipcMain.handle(channels.fullscreen, (event, ...args: unknown[]) => {
+  ipcMain.handle(channels.fullscreen, async (event, ...args: unknown[]) => {
     validate(event, args, 1)
-    if (typeof args[0] !== 'boolean') throw new Error('Invalid fullscreen state')
-    window.setFullScreen(args[0])
+    const active = args[0]
+    if (typeof active !== 'boolean') throw new Error('Invalid fullscreen state')
+    if (window.isFullScreen() === active) return
+    await new Promise<void>((resolve, reject) => {
+      const finish = () => {
+        clearTimeout(timeout)
+        window.removeListener('enter-full-screen', finish)
+        window.removeListener('leave-full-screen', finish)
+        window.removeListener('closed', finish)
+        resolve()
+      }
+      const timeout = setTimeout(finish, 1000)
+      if (active) window.once('enter-full-screen', finish)
+      else window.once('leave-full-screen', finish)
+      window.once('closed', finish)
+      try { window.setFullScreen(active) }
+      catch (error) {
+        reject(error)
+        finish()
+      }
+    })
   })
   let importing = false
   let activeImport: AbortController | undefined

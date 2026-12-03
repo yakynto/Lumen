@@ -76,7 +76,9 @@ export interface DesktopAPI {
   onLibraryChanged(listener: () => void): () => void
   importFile(): Promise<ImportResult>
   library(): Promise<LibrarySnapshot>
-  updateLibrary(action: LibraryAction): Promise<{ library: LibrarySnapshot; playlistId?: number; addedFavorites?: number }>
+  updateLibrary(action: LibraryAction): Promise<{
+    library: LibrarySnapshot; playlistId?: number; addedFavorites?: number; addedPlaylistTracks?: number; removedFavorites?: number
+  }>
   importFiles(): Promise<BatchImportResult>
   importFolders(): Promise<BatchImportResult>
   onDrop(callback: (event: DropEvent) => void): () => void

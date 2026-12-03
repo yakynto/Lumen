@@ -1,0 +1,76 @@
+export interface ThemeTokens {
+  bg: string
+  surface: string
+  panel: string
+  titlebar: string
+  player: string
+  card: string
+  dialog: string
+  menu: string
+  input: string
+  text: string
+  muted: string
+  inactive: string
+  icon: string
+  accent: string
+  active: string
+  like: string
+  line: string
+  selected: string
+  'selected-surface': string
+  hover: string
+  pressed: string
+  scrollbar: string
+  'range-track': string
+  'range-thumb': string
+  'settings-range-track': string
+  'settings-range-rim': string
+  progress: string
+  button: string
+  primary: string
+  'primary-hover': string
+  'primary-ink': string
+  play: string
+  'play-ink': string
+  'play-opacity': string
+  'full-play': string
+  'full-play-ink': string
+  'shadow-color': string
+  'cover-shadow': string
+  notice: string
+  'notice-text': string
+  success: string
+  warning: string
+  danger: string
+  backdrop: string
+  'search-results': string
+  skeleton: string
+  'cover-action': string
+  'artwork-scrim': string
+  'cover-action-soft': string
+  'welcome-wash': string
+  'welcome-muted': string
+  'resume-start': string
+  'record-base': string
+  'record-glint': string
+  'record-dark': string
+  'record-light': string
+  'record-hub': string
+  'ambient-bg': string
+  'artwork-saturation': string
+  'artwork-opacity-factor': string
+  'ambient-opacity-factor': string
+  'fullscreen-wash': string
+  'style-preview-blur': string
+  'style-preview-glow': string
+  'style-preview-cover': string
+  'style-preview-line': string
+}
+
+export interface ThemeDefinition {
+  id: string
+  name: string
+  scheme: 'dark' | 'light'
+  order?: number
+  tokens: ThemeTokens
+}

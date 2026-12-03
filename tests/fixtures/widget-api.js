@@ -12,13 +12,14 @@ window.SC = { Widget: Object.assign(frame => {
     title: url.endsWith('/liked-first') ? 'Liked First' : 'Liked Second',
     user: { username: 'Forss' }, duration: 60_000, artwork_url: null, permalink_url: url,
   }) : ({
-    id: url.endsWith('/second') ? 2 : url.endsWith('/catalog-test') ? 30 : 1,
+    id: url.endsWith('/second') ? 2 : url.endsWith('/catalog-test') ? 30 :
+      url.includes('/chart-track-') ? 40 + Number(url.split('-').at(-1)) : 1,
     title: url.endsWith('/second') ? 'Second' : url.endsWith('/catalog-test') ? 'Catalog test' : 'Flickermood',
     user: { username: 'Forss' }, duration: 60_000, artwork_url: null, permalink_url: url,
   })
   const emit = name => listeners.get(name)?.({ currentPosition: position })
   const collection = () => link.includes('/sets/') ? [sound('https://soundcloud.com/forss/flickermood'), sound('https://soundcloud.com/forss/second')] : [sound(link)]
-  setTimeout(() => emit('READY'), 30)
+  setTimeout(() => emit(link.endsWith('/chart-track-6') ? 'ERROR' : 'READY'), 30)
   const widget = {
     bind: (name, cb) => listeners.set(name, cb), unbind: name => listeners.delete(name),
     load(url, options) { link = url; position = 0; index = options.start_track ?? 0; setTimeout(options.callback, 10) },

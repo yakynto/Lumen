@@ -33,6 +33,9 @@ try {
   if (!likesOnly) {
     process.exitCode = await launch({ LUMEN_TEST_LIKES: '' }, zapret ? 115000 : recommendations ? 175000 : soundCloud ? 85000 : 35000)
   }
+  if (!process.exitCode && !soundCloud && !zapret) {
+    process.exitCode = await launch({ LUMEN_TEST_LOCAL_RESTART: '1' }, 15000)
+  }
   if (!process.exitCode && soundCloud && !live) {
     process.exitCode = await launch({ LUMEN_TEST_LIKES: 'import' }, 35000)
     if (!process.exitCode) process.exitCode = await launch({ LUMEN_TEST_LIKES: 'restart' }, 30000)

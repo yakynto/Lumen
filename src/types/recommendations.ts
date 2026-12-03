@@ -1,9 +1,10 @@
 import type { Track } from './track'
 
-export const chartLinks = { tuneping: 'https://tuneping.com', listenbrainz: 'https://listenbrainz.org/statistics/?range=week' } as const
+export const chartLinks = { tuneping: 'https://tuneping.com', listenbrainz: 'https://listenbrainz.org/statistics/?range=week',
+  appleMusic: 'https://music.apple.com/kz/new/top-charts/daily-global-top-charts' } as const
 
 export interface ChartSource {
-  provider: 'tuneping' | 'listenbrainz'
+  provider: keyof typeof chartLinks
   countries: string[]
   through: string | null
 }

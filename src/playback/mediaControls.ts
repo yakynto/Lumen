@@ -4,18 +4,30 @@ import { defaultShortcuts, shortcutOf } from '../types/settings'
 
 export function installMediaControls<T extends Track>(engine: PlaybackEngine<T>,
   settings = () => ({ hotkeys: true, shortcuts: defaultShortcuts })) {
+  // Keep the input method across window blur and focus. A mouse click can leave a button focused.
+  let keyboardNavigation = true
+  window.addEventListener('pointerdown', () => { keyboardNavigation = false }, { capture: true })
   window.addEventListener('keydown', event => {
+    if (['Tab', 'Enter', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) keyboardNavigation = true
     const target = event.target
-    if (event.defaultPrevented || event.isComposing || event.repeat || (target instanceof HTMLElement &&
+    if (event.defaultPrevented || event.isComposing || (target instanceof HTMLElement &&
       (target.isContentEditable || target.closest('input, textarea, select, [role=textbox], [role=slider]')))) return
     const { hotkeys, shortcuts } = settings()
     const binding = shortcutOf(event)
     if (!hotkeys || !binding) return
+    if (binding === 'Space' && binding === shortcuts.play) {
+      if (!document.hasFocus() || document.querySelector('dialog:modal, [role=dialog][aria-modal=true]') ||
+        (keyboardNavigation && target instanceof Element &&
+          target.closest('button, a[href], summary, [role=button], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem]'))) return
+      event.preventDefault()
+      if (!event.repeat && engine.state().queue.length) void engine.toggle()
+      return
+    }
+    if (event.repeat) return
     const s = engine.state()
     if (!s.queue.length) return
     switch (binding) {
       case shortcuts.play:
-        if (binding === 'Space' && target instanceof Element && target.closest('button, a, [role=button]')) return
         void engine.toggle(); break
       case shortcuts.mute: engine.mute(); break
       case shortcuts.forward: void engine.seek(s.position + 5000); break

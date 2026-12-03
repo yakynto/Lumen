@@ -92,6 +92,35 @@ describe('library and migrations', () => {
       } finally { second.close() }
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
+
+  it('appends favorites in order across several playlists and rolls back an incomplete batch', () => {
+    const soundCloud = { providerId: 'soundcloud', trackId: song.trackId }
+    const local = { providerId: song.providerId, trackId: song.trackId }
+    const existing = { providerId: 'local', trackId: '43' }
+    for (const track of [local, soundCloud, existing]) {
+      library.save({ ...song, ...track })
+      library.apply({ kind: 'favorite', track, value: true })
+    }
+    const first = library.apply({ kind: 'createPlaylist', name: 'Первая' })!
+    const second = library.apply({ kind: 'createPlaylist', name: 'Вторая' })!
+    library.apply({ kind: 'playlistTrack', id: first, track: existing, value: true })
+    const batch = { kind: 'addTracksToPlaylists' as const, playlistIds: [first, second], tracks: [soundCloud, local, soundCloud] }
+    const before = library.snapshot()
+    expect(() => library.apply({ ...batch, tracks: [...batch.tracks, { ...local, trackId: 'missing' }],
+      newPlaylistName: 'Незавершённая' })).toThrow()
+    expect(library.snapshot()).toEqual(before)
+    expect(library.apply({ ...batch, newPlaylistName: 'Новая' })).toBe(6)
+    expect(library.apply(batch)).toBe(0)
+    const { playlists, tracks } = library.snapshot()
+    expect(playlists.map(playlist => playlist.tracks)).toEqual([[existing, soundCloud, local], [soundCloud, local], [soundCloud, local]])
+    expect(tracks.every(track => track.favorite)).toBe(true)
+    const removal = parseLibraryAction({ kind: 'removeFavorites', tracks: [soundCloud, local, soundCloud] })
+    expect(library.apply(removal)).toBe(2)
+    expect(library.apply(removal)).toBe(0)
+    expect(library.snapshot().playlists).toEqual(playlists)
+    expect(library.snapshot().tracks).toEqual(tracks.map(track => ({ ...track, favorite: track.trackId === existing.trackId })))
+    expect(() => parseLibraryAction({ kind: 'removeFavorites', tracks: [] })).toThrow()
+  })
 })
 
 describe('providers', () => {
@@ -143,6 +172,13 @@ describe('desktop boundary', () => {
     expect(parseLibraryAction({ kind: 'createPlaylist', name: '  В дороге ' })).toEqual({ kind: 'createPlaylist', name: 'В дороге' })
     expect(() => parseLibraryAction({ kind: 'favorite', track: { providerId: '..', trackId: '1' }, value: true })).toThrow()
     expect(() => parseLibraryAction({ kind: 'playlistTrack', id: 1.2, track: song, value: true })).toThrow()
+    const batch = { kind: 'addTracksToPlaylists', playlistIds: [3, 3], tracks: [song] }
+    expect(parseLibraryAction({ ...batch, newPlaylistName: '  В дороге  ' })).toEqual({
+      kind: batch.kind, playlistIds: [3], tracks: [{ providerId: 'local', trackId: '42' }], newPlaylistName: 'В дороге',
+    })
+    for (const invalid of [{ tracks: [] }, { playlistIds: [] }, { playlistIds: [-1] }, { tracks: [null] }, { newPlaylistName: ' ' }]) {
+      expect(() => parseLibraryAction({ ...batch, ...invalid })).toThrow()
+    }
     expect(() => parseDropPaths(['../Tone.wav'])).toThrow()
     expect(() => parseDropPaths(['//?/pipe/test'])).toThrow()
   })

@@ -1,12 +1,13 @@
 import { countLabel, locale, t } from '../renderer/language'
-import { useState } from 'react'
-import { FolderOpen, History, ImagePlus, ListEnd, ListMusic, Pencil, Play, RefreshCw, Shuffle, Trash2, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { FolderOpen, History, ImagePlus, ListChecks, ListEnd, ListMusic, ListPlus, Pencil, Play, RefreshCw, Shuffle, Trash2, X } from 'lucide-react'
 import { profileLink } from '../providers/soundcloud/links'
 import { canPlay, playback } from '../store/usePlayback'
 import { useLibrary } from '../store/useLibrary'
 import type { LibrarySnapshot, LibraryTrack, Playlist } from '../types/library'
 import { trackKey } from '../types/track'
 import { PageHeader } from './LibraryPages'
+import { AddToPlaylistsDialog } from './AddToPlaylistsDialog'
 import { PlaylistMenu } from './PlaylistMenu'
 import { SoundCloudPlaylistDialog } from './SoundCloudPlaylistDialog'
 import { TrackList, TrackMenu, type TrackActions } from './TrackList'
@@ -18,13 +19,82 @@ const matches = (track: LibraryTrack, query: string) =>
   [track.title, track.artist, track.album, track.metadata.genre].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
 
 export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
+  const update = useLibrary(state => state.update)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState('recent')
+  const [choosing, setChoosing] = useState(false)
+  const [checked, setChecked] = useState<Set<string>>(() => new Set())
+  const [adding, setAdding] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const anchor = useRef<string | null>(null)
+  const selectButton = useRef<HTMLButtonElement>(null)
   const favorites = tracks.filter(track => track.favorite)
+  if (sort === 'title') favorites.sort((a, b) => collator.compare(a.title, b.title))
+  if (sort === 'artist') favorites.sort((a, b) => collator.compare(artistName(a), artistName(b)) || collator.compare(a.title, b.title))
+  if (sort === 'duration') favorites.sort((a, b) => (a.durationMs ?? Infinity) - (b.durationMs ?? Infinity))
   const rows = favorites.filter(track => matches(track, query))
-  if (sort === 'title') rows.sort((a, b) => collator.compare(a.title, b.title))
-  if (sort === 'artist') rows.sort((a, b) => collator.compare(artistName(a), artistName(b)) || collator.compare(a.title, b.title))
-  if (sort === 'duration') rows.sort((a, b) => (a.durationMs ?? Infinity) - (b.durationMs ?? Infinity))
+  const chosen = favorites.filter(track => checked.has(trackKey(track)))
+
+  async function removeChosen() {
+    if (removing || !chosen.length || !window.confirm(t('Убрать из любимых: {tracks}? Треки останутся в медиатеке и плейлистах.', {
+      tracks: countLabel(chosen.length),
+    }))) return
+    setRemoving(true)
+    const removed = await update({ kind: 'removeFavorites', tracks: chosen.map(({ providerId, trackId }) => ({ providerId, trackId })) })
+    setRemoving(false)
+    if (removed !== undefined) exitSelection()
+  }
+
+  function exitSelection() {
+    setChoosing(false)
+    setChecked(new Set())
+    anchor.current = null
+    requestAnimationFrame(() => selectButton.current?.focus({ preventScroll: true }))
+  }
+
+  function selectAll() {
+    setChoosing(true)
+    setChecked(new Set(favorites.map(trackKey)))
+    anchor.current = null
+  }
+
+  function choose(key: string, range: boolean) {
+    const start = range ? rows.findIndex(track => trackKey(track) === anchor.current) : -1
+    const end = rows.findIndex(track => trackKey(track) === key)
+    setChoosing(true)
+    if (start >= 0 && end >= 0) {
+      const keys = rows.slice(Math.min(start, end), Math.max(start, end) + 1).map(trackKey)
+      setChecked(previous => new Set([...previous, ...keys]))
+    } else {
+      anchor.current = key
+      setChecked(previous => {
+        const next = new Set(previous)
+        if (!range && next.has(key)) next.delete(key)
+        else next.add(key)
+        return next
+      })
+    }
+  }
+
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || selectButton.current?.closest('[inert]') ||
+          document.querySelector('dialog[open]')) return
+      if (choosing && event.key === 'Escape') {
+        event.preventDefault()
+        exitSelection()
+      } else if (favorites.length && event.ctrlKey && !event.altKey && !event.shiftKey &&
+          (event.code === 'KeyA' || event.key.toLowerCase() === 'a') &&
+          !(event.target instanceof HTMLElement && (event.target.isContentEditable ||
+            event.target.closest('input:not([type="checkbox"]), textarea, select')))) {
+        event.preventDefault()
+        selectAll()
+      }
+    }
+    document.addEventListener('keydown', handleKey)
+    return () => document.removeEventListener('keydown', handleKey)
+  })
+
   return <>
     <PageHeader title={t("Любимые треки")}>{countLabel(favorites.length)}{t(" · В медиатеке Lumen")}</PageHeader>
     <div className="toolbar">
@@ -33,9 +103,33 @@ export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
         <option value="recent">{t("Сначала новые в медиатеке")}</option><option value="title">{t("По названию")}</option>
         <option value="artist">{t("По исполнителю")}</option><option value="duration">{t("По длительности")}</option>
       </select>
+      <button ref={selectButton} type="button" className="button" aria-pressed={choosing} disabled={!favorites.length && !choosing}
+        onClick={() => choosing ? exitSelection() : setChoosing(true)}><ListChecks size={15} />{t('Выбрать треки')}</button>
     </div>
+    {chosen.length > 0 && <div className="toolbar favorite-selection-bar">
+      <span role="status">{t('Выбрано: {tracks}', { tracks: countLabel(chosen.length) })}</span>
+      <button type="button" className="button primary" disabled={removing} onClick={() => setAdding(true)}>
+        <ListPlus size={15} />{t('Добавить в плейлист')}
+      </button>
+      <button type="button" className="button" disabled={removing} onClick={() => { void removeChosen() }}>
+        <Trash2 size={15} />{t('Убрать из любимых')}
+      </button>
+      <button type="button" className="button" disabled={chosen.length === favorites.length} onClick={selectAll}>
+        {t('Выбрать все')}
+      </button>
+      <button type="button" className="button" onClick={() => {
+        setChecked(new Set())
+        anchor.current = null
+        selectButton.current?.focus({ preventScroll: true })
+      }}>
+        {t('Снять выделение')}
+      </button>
+    </div>}
     <TrackList tracks={rows} actions={actions} selected={selected}
+      selection={{ active: choosing, keys: checked, choose }}
       empty={favorites.length ? t("Треки не найдены") : t("Здесь появятся отмеченные треки")} />
+    {adding && <AddToPlaylistsDialog tracks={chosen} playlists={actions.playlists} close={() => setAdding(false)}
+      complete={() => { setAdding(false); exitSelection() }} />}
   </>
 }
 
@@ -63,28 +157,36 @@ export function PlaylistPage({ playlist, tracks, actions, selected, close }: Tra
     actions.play(first, playable)
   }
 
-  return <>
-    <PageHeader title={playlist.name} actions={<>
-      <PlaylistMenu playlist={playlist} />
-      {likesSource && <IconButton icon={RefreshCw} label={t('Обновить лайки SoundCloud')} onClick={() => setRefreshing(true)} />}
-      <IconButton icon={Pencil} label={t("Редактировать плейлист")} aria-expanded={editing} onClick={() => {
-        setName(playlist.name); setDescription(playlist.description); setEditing(!editing)
-      }} />
-      <IconButton icon={Trash2} label={t("Удалить плейлист")} onClick={() => {
-        if (window.confirm(t('Удалить плейлист «{name}»? Треки останутся в медиатеке.', { name: playlist.name }))) {
-          void update({ kind: 'deletePlaylist', id: playlist.id }).then(id => { if (id !== undefined) close() })
-        }
-      }} />
-    </>}>{countLabel(items.length)}{t(" · Плейлист Lumen")}</PageHeader>
+  return <section id="selected-playlist" className="playlist-selection" aria-labelledby="selected-playlist-title">
     <div className="playlist-detail">
       <Cover track={playlist} className="playlist-detail-cover" />
-      <div>
+      <div className="playlist-detail-copy">
+        <h1 id="selected-playlist-title">{playlist.name}</h1>
+        <p className="playlist-detail-count">{t("Плейлист")}{' · '}{countLabel(items.length)}</p>
         {playlist.description && <p className="playlist-description">{playlist.description}</p>}
         <div className="toolbar">
-          <button className="button primary" disabled={!playable.length} onClick={() => play(false)}><Play size={15} />{t("Воспроизвести")}</button>
-          <button className="button" disabled={!playable.length} onClick={() => play(true)}><Shuffle size={15} />{t("Перемешать")}</button>
-          <button className="button" disabled={!playable.length} onClick={() => playable.forEach(track => actions.enqueue(track))}>
-            <ListEnd size={15} />{t("В очередь")}</button>
+          <button className="button primary playlist-listen" type="button" disabled={!playable.length} onClick={() => play(false)}>
+            <Play size={16} />{t("Слушать")}
+          </button>
+          <PlaylistMenu playlist={playlist} />
+        </div>
+        <div className="toolbar playlist-detail-tools">
+          <button type="button" className="button" disabled={!playable.length} onClick={() => play(true)}>
+            <Shuffle size={14} />{t("Перемешать")}
+          </button>
+          <IconButton icon={ListEnd} label={t("В очередь")} disabled={!playable.length}
+            onClick={() => playable.forEach(track => actions.enqueue(track))} />
+          {likesSource && <IconButton icon={RefreshCw} label={t('Обновить лайки SoundCloud')} onClick={() => setRefreshing(true)} />}
+          <IconButton icon={Pencil} label={t("Редактировать плейлист")} aria-expanded={editing} onClick={() => {
+            setName(playlist.name)
+            setDescription(playlist.description)
+            setEditing(!editing)
+          }} />
+          <IconButton icon={Trash2} label={t("Удалить плейлист")} onClick={() => {
+            if (window.confirm(t('Удалить плейлист «{name}»? Треки останутся в медиатеке.', { name: playlist.name }))) {
+              void update({ kind: 'deletePlaylist', id: playlist.id }).then(id => { if (id !== undefined) close() })
+            }
+          }} />
         </div>
       </div>
     </div>
@@ -106,17 +208,19 @@ export function PlaylistPage({ playlist, tracks, actions, selected, close }: Tra
         }}>{t("Автоматическая обложка")}</button>}
       </div>
     </form>}
-    <div className="toolbar">
-      <SearchBox value={query} onChange={setQuery} label={t("Поиск в плейлисте")} />
-      <button type="button" className="text-button" onClick={close}>{t("Все плейлисты")}</button>
+    <div className="playlist-selection-tracks">
+      <div className="toolbar">
+        <SearchBox value={query} onChange={setQuery} label={t("Поиск в плейлисте")} />
+        <button type="button" className="text-button" onClick={close}>{t("Свернуть плейлист")}</button>
+      </div>
+      <TrackList tracks={rows} actions={{ ...actions, play: track => actions.play(track, items) }} selected={selected}
+        onMove={!query.trim() ? (track, target) => { void update({ kind: 'movePlaylistTrack', id: playlist.id, track, target }) } : undefined}
+        onRemove={track => { void update({ kind: 'playlistTrack', id: playlist.id, track, value: false }) }}
+        empty={items.length ? t("Треки не найдены") : t("Добавьте треки через меню медиатеки")} />
     </div>
-    <TrackList tracks={rows} actions={{ ...actions, play: track => actions.play(track, items) }} selected={selected}
-      onMove={!query.trim() ? (track, target) => { void update({ kind: 'movePlaylistTrack', id: playlist.id, track, target }) } : undefined}
-      onRemove={track => { void update({ kind: 'playlistTrack', id: playlist.id, track, value: false }) }}
-      empty={items.length ? t("Треки не найдены") : t("Добавьте треки через меню медиатеки")} />
     {refreshing && likesSource && <SoundCloudPlaylistDialog close={() => setRefreshing(false)}
       refresh={{ id: playlist.id, link: likesSource }} />}
-  </>
+  </section>
 }
 
 export function ListeningHistoryPage({ library, actions }: { library: LibrarySnapshot; actions: TrackActions }) {

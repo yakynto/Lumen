@@ -20,6 +20,10 @@ const catalogTrack = (id, title, permalink_url) => ({
 })
 const first = catalogTrack(1, 'Flickermood', link)
 const second = catalogTrack(2, 'Second', 'https://soundcloud.com/forss/second')
+const chartTracks = [first, second, ...Array.from({ length: 6 }, (_, i) => ({
+  ...catalogTrack(41 + i, 'Chart Track ' + (i + 1), 'https://soundcloud.com/forss/chart-track-' + (i + 1)),
+  user: { username: 'Chart Artist ' + (i + 1) },
+}))]
 const found = catalogTrack(30, 'Catalog test', 'https://soundcloud.com/forss/catalog-test')
 const likesProfile = 'https://soundcloud.com/likes-fixture'
 const likesAvatar = 'https://i1.sndcdn.com/likes-fixture.jpg'
@@ -37,9 +41,18 @@ app.once('ready', () => {
     if (request.url === 'https://soundcloud.com/') return new Response('<script src="' + scriptUrl + '"></script>')
     if (request.url === scriptUrl) return new Response('client_id:"FixtureBrowserIdentifier1234"')
     const url = new URL(request.url)
+    if (url.host === 'rss.marketingtools.apple.com') {
+      return Response.json({ feed: { updated: new Date().toISOString(), results: url.pathname.includes('/ru/') ?
+        chartTracks.map(item => ({ id: String(item.id), name: item.title, artistName: item.user.username })) : [] } })
+    }
+    if (url.host === 'itunes.apple.com' && url.pathname === '/lookup') {
+      const ids = url.searchParams.get('id').split(',').map(Number)
+      return Response.json({ results: chartTracks.filter(item => ids.includes(item.id))
+        .map(item => ({ kind: 'song', trackId: item.id, trackTimeMillis: item.duration })) })
+    }
     if (url.host === 'api.tuneping.com') {
       const country = url.searchParams.get('country')
-      const data = country === 'RU' ? [first, second].map((item, index) => ({ rank: index + 1,
+      const data = country === 'RU' ? chartTracks.map((item, index) => ({ rank: index + 1,
         track: { title: item.title, artist_credit: item.user.username } })) : []
       return Response.json({ window: { to: new Date().toISOString().slice(0, 10) }, data })
     }
@@ -72,6 +85,8 @@ app.once('ready', () => {
       if (query === 'flickermood') return Response.json({ collection: [first] })
       if (query === 'forss flickermood') return Response.json({ collection: [first] })
       if (query === 'forss second') return Response.json({ collection: [second] })
+      const match = chartTracks.slice(2).find(track => query === (track.user.username + ' ' + track.title).toLowerCase())
+      if (match) return Response.json({ collection: [match] })
       if (url.searchParams.get('offset') === '1') return Response.json({ collection: [second] })
       return Response.json({ collection: [found], next_href: url.origin + url.pathname + '?offset=1' })
     }
@@ -215,7 +230,7 @@ app.once('browser-window-created', (_event, win) => {
         likesRefresh = true
         await click('[aria-label="Обновить лайки SoundCloud"]')
         await click('.playlist-import-dialog button[type=submit]')
-        await wait("!document.querySelector('.playlist-import-dialog') && document.querySelector('.track-text strong')?.textContent === 'Liked Second'")
+        await wait("!document.querySelector('.playlist-import-dialog') && document.querySelector('#selected-playlist .track-identity strong')?.textContent === 'Liked Second'")
         assert.equal(await read('navigator.mediaSession.metadata.title'), 'Liked First')
         assert.equal(await read('navigator.mediaSession.playbackState'), 'playing')
         const refreshedLikes = await readLikes()
@@ -237,6 +252,14 @@ app.once('browser-window-created', (_event, win) => {
         return
       }
       if (process.env.LUMEN_TEST_LIKES === 'restart') {
+        await wait("navigator.mediaSession.metadata?.title === 'Liked Second'")
+        assert.equal(await read('navigator.mediaSession.playbackState'), 'paused')
+        assert.equal(await read("!!document.querySelector('#soundcloud-playback-widget')"), false)
+        const restoredPosition = await read(position)
+        assert.ok(restoredPosition > 200)
+        assert.ok(await read("document.querySelectorAll('.queue-row').length >= 2"))
+        await click('.player-bar .play-key')
+        await wait(`navigator.mediaSession.playbackState === 'playing' && ${position} > ${restoredPosition}`)
         const saved = await read('window.lumen.library()')
         const playlist = saved.playlists.find(list => list.sourceUrl === likesProfile)
         assert.equal(playlist?.name, 'Лайки — Fixture Listener')
@@ -247,7 +270,7 @@ app.once('browser-window-created', (_event, win) => {
         await click('.nav-item[aria-label="Плейлисты"]')
         await wait("Array.from(document.querySelectorAll('.main-view button')).some(button => button.textContent.includes('Лайки — Fixture Listener'))")
         await read("Array.from(document.querySelectorAll('.main-view button')).find(button => button.textContent.includes('Лайки — Fixture Listener')).click()")
-        await wait("document.querySelector('.track-text strong')?.textContent === 'Liked Second'")
+        await wait("document.querySelector('#selected-playlist .track-identity strong')?.textContent === 'Liked Second'")
         console.log('PASS · Refreshed SoundCloud likes playlist restored after a full restart')
         app.quit()
         return
@@ -260,11 +283,7 @@ app.once('browser-window-created', (_event, win) => {
         assert.equal(snapshot.mode, 'popular')
         assert.ok(snapshot.source?.countries.length, 'Expected regional chart data')
         const count = () => read("document.querySelectorAll('.recommendations .search-track-play').length")
-        assert.equal(await count(), Math.min(12, snapshot.tracks.length))
-        if (snapshot.tracks.length > 12) {
-          await click('.recommendation-more')
-          assert.equal(await count(), Math.min(24, snapshot.tracks.length))
-        }
+        assert.equal(await count(), snapshot.tracks.length)
         console.log('Regional charts:', snapshot.source, '→', snapshot.tracks.length, 'embed matches')
         await capture('recommendations')
         let played = false
@@ -553,10 +572,67 @@ app.once('browser-window-created', (_event, win) => {
         await click('.nav-item[aria-label="Главная"]')
         await wait("Array.from(document.querySelectorAll('.recommendations .search-track-copy strong')).some(row => row.textContent === 'Second')")
         await wait("document.querySelector('.recommendations').getAttribute('aria-busy') === 'false'")
-        assert.match(await read("document.querySelector('.recommendation-source').textContent"), /Россия.*Data by Tuneping/)
+        assert.equal(await read("getComputedStyle(document.querySelector('.recommendations .search-track-covers')).display"), 'grid')
+        assert.match(await read("document.querySelector('.recommendation-source').textContent"), /Россия.*Apple Music/)
+        assert.equal((await read("window.lumen.recommendations('cached')")).tracks.some(track => track.trackId === '46'), false)
         const secondPlay = '.recommendations .search-track-play[aria-label="Воспроизвести · Second · SoundCloud"]'
         await click(secondPlay)
         await wait("navigator.mediaSession.metadata?.title === 'Second' && Number(document.querySelector('input[aria-label=\"Позиция воспроизведения\"]').value) > 100")
+        const viewport = "document.querySelector('.recommendation-viewport')"
+        const arrow = direction => "document.querySelector('.recommendation-" + direction + "')"
+        const snapshot = await read("window.lumen.recommendations('cached')")
+        assert.ok(snapshot.tracks.length > 5)
+        assert.equal(await read(`${arrow('previous')}.hidden && !${arrow('next')}.hidden`), true)
+        assert.equal(await read(`getComputedStyle(${viewport}).scrollbarWidth`), 'none')
+        const stride = await read(`(() => {
+          const [first, second] = ${viewport}.querySelectorAll('.search-track-row')
+          if (first.offsetTop !== second.offsetTop) throw new Error('Recommendations must stay in one row')
+          return second.getBoundingClientRect().left - first.getBoundingClientRect().left
+        })()`)
+        await click('.recommendation-next')
+        await wait(`Math.abs(${viewport}.scrollLeft - ${stride}) < 1 && !${arrow('previous')}.hidden`)
+        await click('.recommendation-next')
+        await wait(`${arrow('next')}.hidden`)
+        await click('.recommendation-previous')
+        await wait(`Math.abs(${viewport}.scrollLeft - ${stride}) < 1 && !${arrow('next')}.hidden`)
+        const bounds = await read(`(() => {
+          const rect = ${viewport}.getBoundingClientRect()
+          return { x: Math.round(rect.left + 40), y: Math.round(rect.top + 40) }
+        })()`)
+        contents.debugger.attach('1.3')
+        try {
+          await contents.debugger.sendCommand('Input.dispatchMouseEvent', { ...bounds, type: 'mouseWheel', deltaX: -stride, deltaY: 0 })
+          await wait(`${arrow('previous')}.hidden && ${viewport}.scrollLeft === 0`)
+        } finally { contents.debugger.detach() }
+        assert.deepEqual(await read("window.lumen.recommendations('cached')"), snapshot)
+        assert.equal(await read("navigator.mediaSession.metadata?.title + '/' + navigator.mediaSession.playbackState"), 'Second/playing')
+        await click('.recommendation-view-all')
+        await wait("document.activeElement?.matches('.recommendations-page h1')")
+        assert.equal(await read("document.querySelectorAll('.recommendations-page .search-track-row').length"), snapshot.tracks.length)
+        assert.equal(await read(`(() => {
+          const pane = document.querySelector('.main-view')
+          return pane.scrollWidth === pane.clientWidth &&
+            [...pane.querySelectorAll('.search-track-artwork .cover')].every(cover => {
+              const { width, height } = cover.getBoundingClientRect()
+              return Math.abs(width - height) < 1
+            })
+        })()`), true)
+        assert.equal(await read("!!document.querySelector('.recommendations-page .button.primary:enabled')"), true)
+        const pageLike = '.recommendations-page .search-track-row.is-current .search-track-like'
+        const wasLiked = await read(`document.querySelector('${pageLike}').getAttribute('aria-pressed')`)
+        for (const pressed of [wasLiked === 'true' ? 'false' : 'true', wasLiked]) {
+          await click(pageLike)
+          await wait(`document.querySelector('${pageLike}').getAttribute('aria-pressed') === '${pressed}'`)
+          assert.deepEqual(await read("window.lumen.recommendations('cached')"), snapshot)
+        }
+        assert.equal(await read("navigator.mediaSession.metadata?.title + '/' + navigator.mediaSession.playbackState"), 'Second/playing')
+        await click('.recommendation-back')
+        await wait("document.querySelector('.recommendation-carousel') && !document.querySelector('.recommendations-page')")
+        await wait("document.querySelector('.home-resume')?.getAttribute('aria-label') === 'Пауза · Second'")
+        await click('.home-resume')
+        await wait("document.querySelector('.home-resume')?.getAttribute('aria-label') === 'Продолжить слушать · Second' && navigator.mediaSession.playbackState === 'paused'")
+        await click('.home-resume')
+        await wait("navigator.mediaSession.playbackState === 'playing'")
         const startPosition = await read(position)
         const titles = "Array.from(document.querySelectorAll('.recommendations .search-track-copy strong'), row => row.textContent)"
         const beforeLikes = await read(titles)

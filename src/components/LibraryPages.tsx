@@ -1,12 +1,12 @@
 import { countLabel, t } from '../renderer/language'
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowRight, CloudDownload, FolderOpen, Heart, History, ListMusic, Music2, Pause, Play, Plus, Upload } from 'lucide-react'
 import { useSoundCloudImport } from '../store/useSoundCloudImport'
 import { canPlay, playback, useCurrentTrack, useIsPlaying } from '../store/usePlayback'
 import { trackKey } from '../types/track'
 import type { LibraryAction, LibrarySnapshot, LibraryTrack, Playlist } from '../types/library'
-import { artistName, Cover, Empty, SearchBox } from './ui'
+import { artistName, Cover, Empty, IconButton, SearchBox } from './ui'
 import { TrackList, TrackMenu, type TrackActions } from './TrackList'
 import { Recommendations } from './Recommendations'
 import { SoundCloudPlaylistDialog } from './SoundCloudPlaylistDialog'
@@ -43,25 +43,54 @@ function TrackCards({ tracks, actions }: { tracks: LibraryTrack[]; actions: Trac
         </span>
         <strong>{track.title}</strong><small>{track.missing ? t("Файл недоступен") : artistName(track)}</small>
       </button>
+      <IconButton icon={Heart} className="search-track-like" label={(track.favorite ? t("Убрать из любимых") : t("В любимые")) + ' · ' + track.title}
+        aria-pressed={track.favorite} onClick={() => actions.favorite(track)} />
       <TrackMenu track={track} actions={actions} queue={cards} toggleCurrent={!!pausedAction} />
     </div>
   })}</div>
 }
 
-function PlaylistCards({ playlists, open }: { playlists: Playlist[]; open: (id: number) => void }) {
-  return <div className="playlist-cards">{playlists.map(playlist => <div key={playlist.id} className="playlist-card-item"
+function PlaylistCards({ playlists, open, selectedId, play }: {
+  playlists: Playlist[]; open: (id: number) => void; selectedId?: number | undefined
+  play?: { tracks: ReadonlyMap<string, LibraryTrack>; start: TrackActions['play'] }
+}) {
+  const shelf = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const list = shelf.current
+    const card = list?.querySelector('.is-selected')
+    if (!list || !card) return
+    const { left, right } = card.getBoundingClientRect()
+    const bounds = list.getBoundingClientRect()
+    if (left < bounds.left) list.scrollLeft += left - bounds.left
+    else if (right > bounds.right) list.scrollLeft += right - bounds.right
+  }, [selectedId])
+  return <div ref={shelf} className={play ? 'playlist-cards home-playlists' : 'playlist-cards vinyl-shelf'}>{playlists.map(playlist => {
+    const active = playlist.id === selectedId
+    const playable = play ? playlist.tracks.flatMap(key => {
+      const track = play.tracks.get(trackKey(key))
+      return track && canPlay(track) ? [track] : []
+    }) : []
+    return <div key={playlist.id} className={'playlist-card-item' + (active ? ' is-selected' : '')}
     onContextMenu={event => {
       if (!(event.target instanceof Element) || !event.target.closest('.playlist-card')) return
       event.preventDefault()
       const menu = event.currentTarget.querySelector<HTMLButtonElement>('.playlist-menu-trigger')
       if (menu?.getAttribute('aria-expanded') === 'false') menu.click()
     }}>
-    <button type="button" className="playlist-card" onClick={() => open(playlist.id)} title={playlist.name}>
-      <Cover track={playlist} />
+    <button type="button" className="playlist-card" onClick={() => open(playlist.id)} title={playlist.name}
+      aria-current={active || undefined} aria-controls={active ? 'selected-playlist' : undefined}>
+      {play ? <Cover track={playlist} /> : <span className="vinyl-sleeve">
+        <span className="vinyl-disc" aria-hidden="true" /><Cover track={playlist} />
+      </span>}
       <span className="track-text"><strong>{playlist.name}</strong><small>{countLabel(playlist.tracks.length)}</small></span>
     </button>
+    {play && <IconButton icon={Play} className="home-playlist-play" label={t('Воспроизвести') + ' · ' + playlist.name}
+      disabled={!playable.length} onClick={() => {
+        const first = playable[0]
+        if (first) play.start(first, playable)
+      }} />}
     <PlaylistMenu playlist={playlist} />
-  </div>)}</div>
+  </div>})}</div>
 }
 
 function Section({ title, children, open }: { title: string; children: ReactNode; open?: () => void }) {
@@ -71,6 +100,7 @@ function Section({ title, children, open }: { title: string; children: ReactNode
 }
 
 interface Navigation {
+  recommendations: () => void
   local: () => void
   history: () => void
   favorites: () => void
@@ -84,9 +114,24 @@ export function Home({ library, nav, busy, ready, canImport = true, add, actions
   const recent = library.tracks.filter(track => track.addedOrder !== null)
   const favorite = library.tracks.filter(track => track.favorite)
   const history = listeningHistory(library.tracks)
-  return <>
-    <PageHeader title={t("Главная")}>{ready ? countLabel(library.tracks.filter(track => !track.metadata.catalogOnly).length) + t(" в медиатеке") : t("Открываем медиатеку…")}</PageHeader>
-    {!library.tracks.length && <section className="welcome">
+  const current = useCurrentTrack()
+  const playing = useIsPlaying()
+  const resumeCurrent = current && canPlay(current)
+  const resumeTrack = resumeCurrent ? current : history.find(canPlay)
+  const pause = resumeCurrent && playing
+  const byKey = useMemo(() => new Map(library.tracks.map(track => [trackKey(track), track])), [library.tracks])
+  return <div className="home-page">
+    <PageHeader title={t("Главная")}>{!ready && t("Открываем медиатеку…")}</PageHeader>
+    {resumeTrack && <button type="button" className="home-resume" aria-label={t(pause ? 'Пауза' : 'Продолжить слушать') + ' · ' + resumeTrack.title}
+      onClick={() => resumeCurrent ? void playback.toggle() : actions.play(resumeTrack, history)}>
+      <Cover track={resumeTrack} />
+      <span className="track-text">
+        <span className="home-resume-label">{t('Продолжить слушать')}</span>
+        <strong title={resumeTrack.title}>{resumeTrack.title}</strong><small>{artistName(resumeTrack)}</small>
+      </span>
+      <span className="home-resume-play" aria-hidden="true">{pause ? <Pause /> : <Play />}</span>
+    </button>}
+    {!library.tracks.some(track => !track.metadata.catalogOnly) && !resumeTrack && <section className="welcome">
       <div className="welcome-content">
         <h2>{t("Соберите свою коллекцию")}</h2>
         <p>{t("Добавьте аудиофайлы с устройства, чтобы просматривать их в Lumen.")}</p>
@@ -95,7 +140,12 @@ export function Home({ library, nav, busy, ready, canImport = true, add, actions
         </button>
       </div>
     </section>}
-    <Recommendations library={library.tracks} actions={actions} />
+    <Recommendations library={library.tracks} actions={actions} onViewAll={nav.recommendations} />
+    <Section title={t("Плейлисты")} open={nav.playlists}>
+      {library.playlists.length ? <PlaylistCards playlists={library.playlists.slice(0, 3)} open={nav.playlist}
+        play={{ tracks: byKey, start: actions.play }} />
+        : <Empty icon={ListMusic} title={t("Пока нет плейлистов")}>{t("Создайте плейлист для своей подборки.")}</Empty>}
+    </Section>
     <Section title={t("Недавно добавленные")} open={nav.local}>
       {recent.length ? <TrackCards tracks={recent} actions={actions} />
         : <Empty icon={Music2} title={t("Новых треков пока нет")}>{t("Здесь появится недавно добавленная музыка.")}</Empty>}
@@ -110,11 +160,7 @@ export function Home({ library, nav, busy, ready, canImport = true, add, actions
           : <Empty icon={Heart} title={t("Пока нет любимых")}>{t("Добавляйте треки через меню медиатеки.")}</Empty>}
       </Section>
     </div>
-    <Section title={t("Плейлисты")} open={nav.playlists}>
-      {library.playlists.length ? <PlaylistCards playlists={library.playlists.slice(0, 6)} open={nav.playlist} />
-        : <Empty icon={ListMusic} title={t("Пока нет плейлистов")}>{t("Создайте плейлист для своей подборки.")}</Empty>}
-    </Section>
-  </>
+  </div>
 }
 
 function matches(track: LibraryTrack, query: string): boolean {
@@ -190,22 +236,26 @@ export function LocalPage({ tracks, busy, ready, add, actions, selected, folderC
   </>
 }
 
-export function PlaylistsPage({ playlists, open, update, ready, soundCloudEnabled }: {
+export function PlaylistsPage({ playlists, open, update, ready, soundCloudEnabled, selectedId, children }: {
   playlists: Playlist[]; open: (id: number) => void; update: (action: LibraryAction) => Promise<number | undefined>; ready: boolean
-  soundCloudEnabled: boolean
+  soundCloudEnabled: boolean; selectedId?: number | undefined; children?: ReactNode
 }) {
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
-  return <>
-    <PageHeader title={t("Плейлисты")} />
+  return <div className="playlists-page">
+    <div className="page-header playlists-heading">
+      {children ? <h2>{t("Плейлисты")}</h2> : <h1>{t("Плейлисты")}</h1>}
     <form className="toolbar playlist-form" onSubmit={async event => {
       event.preventDefault()
       if (pending || !name.trim()) return
       setPending(true)
       const id = await update({ kind: 'createPlaylist', name })
       setPending(false)
-      if (id !== undefined) open(id)
+      if (id !== undefined) {
+        setName('')
+        open(id)
+      }
     }}>
       <input className="select" maxLength={80} placeholder={t("Название плейлиста")} aria-label={t("Название плейлиста")}
         value={name} onChange={event => setName(event.currentTarget.value)} />
@@ -214,10 +264,12 @@ export function PlaylistsPage({ playlists, open, update, ready, soundCloudEnable
         title={!soundCloudEnabled ? t('Включите SoundCloud в настройках Lumen.') : undefined}
         onClick={() => setImportOpen(true)}><CloudDownload size={16} />{t('Импортировать плейлист')}</button>
     </form>
+    </div>
     {importOpen && <SoundCloudPlaylistDialog close={() => setImportOpen(false)} open={open} />}
-    {playlists.length ? <PlaylistCards playlists={playlists} open={open} /> :
+    {playlists.length ? <PlaylistCards playlists={playlists} open={open} selectedId={selectedId} /> :
       <Empty icon={ListMusic} title={t("Пока нет плейлистов")}>{t("Треки можно добавлять в плейлист через меню рядом с названием.")}</Empty>}
-  </>
+    {children}
+  </div>
 }
 
 export function SoundCloudLibrary({ tracks, actions, selected, disabled = false }: {

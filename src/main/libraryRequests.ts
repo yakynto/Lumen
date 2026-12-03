@@ -36,6 +36,11 @@ export function parseLibraryAction(raw: unknown): LibraryAction {
   if (kind === 'historyEnabled' && typeof value === 'boolean') return { kind, value }
   if (kind === 'clearHistory') return { kind }
   if (kind === 'favorite' && typeof value === 'boolean') return { kind, track: parseTrackKey(track), value }
+  if (kind === 'removeFavorites') {
+    const { tracks } = record(raw)
+    if (!Array.isArray(tracks) || !tracks.length) throw new Error('Invalid track selection')
+    return { kind, tracks: Array.from(tracks, parseTrackKey) }
+  }
   if (kind === 'removeLocal') return { kind, track: localTrackKey(track) }
   if (kind === 'removeSoundCloud') {
     const key = parseTrackKey(track)
@@ -44,6 +49,15 @@ export function parseLibraryAction(raw: unknown): LibraryAction {
   }
   if (kind === 'played') return { kind, track: parseTrackKey(track) }
   if (kind === 'playlistTrack' && typeof value === 'boolean') return { kind, id: positiveId(id), track: parseTrackKey(track), value }
+  if (kind === 'addTracksToPlaylists') {
+    const { playlistIds, tracks, newPlaylistName } = record(raw)
+    if (!Array.isArray(playlistIds) || !Array.isArray(tracks) || !tracks.length) throw new Error('Invalid playlist selection')
+    if (newPlaylistName !== undefined && (typeof newPlaylistName !== 'string' ||
+        newPlaylistName.length > 80 || !newPlaylistName.trim())) throw new Error('Invalid playlist name')
+    if (!playlistIds.length && newPlaylistName === undefined) throw new Error('Missing destination playlist')
+    return { kind, playlistIds: [...new Set(Array.from(playlistIds, positiveId))], tracks: Array.from(tracks, parseTrackKey),
+      ...(newPlaylistName === undefined ? {} : { newPlaylistName: newPlaylistName.trim() }) }
+  }
   throw new Error('Invalid library action')
 }
 

@@ -6,16 +6,16 @@ import { trackKey } from '../types/track'
 import { Cover, duration, IconButton, ProviderIcon } from './ui'
 import { TrackMenu, type TrackActions } from './TrackList'
 
-export function SearchTrackList({ tracks, actions, selected, loading, onHide, label = t("Результаты поиска"),
+export function SearchTrackList({ tracks, actions, selected, loading, onHide, layout = 'list', label = t("Результаты поиска"),
   loadingLabel = t("Поиск…") }: {
   tracks: LibraryTrack[]; actions: TrackActions; selected: string | null; loading: boolean
-  onHide?: (track: LibraryTrack) => void; label?: string; loadingLabel?: string
+  onHide?: (track: LibraryTrack) => void; layout?: 'list' | 'covers'; label?: string; loadingLabel?: string
 }) {
   const current = useCurrentTrack()
   const currentKey = current && trackKey(current)
   const playing = useIsPlaying()
 
-  return <div className="search-track-list" aria-label={label}>
+  return <div className={'search-track-list' + (layout === 'covers' ? ' search-track-covers' : '')} aria-label={label}>
     {tracks.map(track => {
       const key = trackKey(track)
       const active = currentKey === key
@@ -42,7 +42,7 @@ export function SearchTrackList({ tracks, actions, selected, loading, onHide, la
           </span>
           <span className="search-track-copy">
             <strong title={track.title}>{track.title}</strong>
-            <small title={subtitle}><ProviderIcon provider={track.providerId} size={11} />{subtitle}</small>
+            <small title={subtitle}>{layout === 'list' ? <><ProviderIcon provider={track.providerId} size={11} />{subtitle}</> : artist}</small>
           </span>
           <span className="search-track-time" aria-label={track.durationMs == null ? t("Длительность не указана") : undefined}>
             {duration(track.durationMs)}
@@ -55,7 +55,7 @@ export function SearchTrackList({ tracks, actions, selected, loading, onHide, la
     })}
     {loading && <div role="status">
       <span className="sr-only">{loadingLabel}</span>
-      {Array.from({ length: tracks.length ? 1 : 4 }, (_, i) =>
+      {Array.from({ length: tracks.length ? 1 : layout === 'covers' ? 5 : 4 }, (_, i) =>
         <div className="search-track-row search-track-skeleton" key={i} aria-hidden="true">
           <span /><span><i /><i /></span><span /><span /><span />
         </div>)}

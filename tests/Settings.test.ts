@@ -18,6 +18,7 @@ const fingerprint = 'a'.repeat(64)
 describe('app preferences', () => {
   it('validates an allowlist of settings and shortcut bindings', () => {
     expect(defaults.autoplay).toBe(false)
+    expect(settingsWith(defaults, { autoplay: true }).autoplay).toBe(false)
     const patch = { language: 'en', accent: '#AA33EF', scale: 110, close: 'tray', disabledProviders: ['local', 'local'] }
     expect(settingsWith(defaults, patch)).toMatchObject({ ...patch, accent: '#aa33ef', disabledProviders: ['local'] })
     for (const invalid of [{ token: 'secret' }, { scale: 50 }, { background: 'url(file:///secret)' }, { autoplay: 1 },
@@ -36,6 +37,24 @@ describe('app preferences', () => {
     expect(engine.state()).toMatchObject({ queue: [{ track: remote }], position: 375, phase: 'Paused' })
     restoreSession(engine, raw, [local, remote], { restoreTrack: false, restoreQueue: true })
     expect(engine.state()).toMatchObject({ queue: [{ track: local }, { track: remote }], active: null, position: 0, volume: .6 })
+  })
+
+  it('keeps the previous fullscreen style for old profiles and validates Ambient Glow settings', () => {
+    expect(settingsWith(defaults, { fullscreenScale: 80 })).toMatchObject({
+      fullscreenStyle: 'blurred-artwork', fullscreenBackgroundSource: 'artwork', fullscreenScale: 80,
+      fullscreenGlowIntensity: 55, fullscreenGlowSize: 100, fullscreenGlowBlur: 100,
+    })
+    expect(settingsWith(defaults, { fullscreenBackgroundSource: 'theme' }).fullscreenBackgroundSource).toBe('theme')
+    expect(() => settingsWith(defaults, { fullscreenBackgroundSource: 'invalid' })).toThrow()
+    for (const [intensity, size, blur] of [[0, 50, 50], [100, 200, 200]]) {
+      const patch = { fullscreenStyle: 'ambient-glow', fullscreenGlowIntensity: intensity,
+        fullscreenGlowSize: size, fullscreenGlowBlur: blur }
+      expect(settingsWith(defaults, patch)).toMatchObject(patch)
+    }
+    for (const patch of [{ fullscreenStyle: 'unknown' }, { fullscreenGlowIntensity: 101 }, { fullscreenGlowIntensity: -1 },
+      { fullscreenGlowSize: 49 }, { fullscreenGlowSize: 201 }, { fullscreenGlowBlur: 49 }, { fullscreenGlowBlur: 200.5 }]) {
+      expect(() => settingsWith(defaults, patch)).toThrow()
+    }
   })
 })
 

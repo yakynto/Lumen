@@ -5,11 +5,13 @@ import { normalized } from './recordings'
 const genres: Record<string, string[]> = {
   phonk: ['phonk', 'фонк', 'drift phonk', 'brazilian phonk', 'memphis phonk', 'phonk house', 'wave phonk', 'dark phonk'],
   rock: ['rock', 'рок', 'alternative rock', 'indie rock', 'hard rock', 'progressive rock', 'psychedelic rock',
-    'post rock', 'punk rock', 'punk', 'post punk', 'shoegaze', 'grunge', 'garage rock', 'pop punk'],
+    'post rock', 'punk rock', 'punk', 'post punk', 'postpunk', 'постпанк', 'пост панк', 'shoegaze', 'dreamgaze',
+    'grunge', 'garage rock', 'pop punk', 'emo', 'slowcore', 'noise rock', 'post hardcore', 'midwest emo'],
   metal: ['metal', 'метал', 'heavy metal', 'death metal', 'black metal', 'metalcore', 'nu metal', 'doom metal', 'thrash metal'],
   electronic: ['electronic', 'электронная музыка', 'electronica', 'edm', 'house', 'deep house', 'tech house', 'acid house',
     'progressive house', 'afro house', 'techno', 'hard techno', 'trance', 'dubstep', 'future bass', 'uk garage', 'breakbeat',
-    'drum and bass', 'drum n bass', 'dnb', 'jungle', 'ambient', 'dark ambient', 'synthwave', 'darkwave', 'idm', 'hardstyle', 'downtempo'],
+    'drum and bass', 'drum n bass', 'drum bass', 'dnb', 'liquid drum and bass', 'jungle', 'ambient', 'dark ambient',
+    'synthwave', 'darkwave', 'coldwave', 'sovietwave', 'witch house', 'breakcore', 'idm', 'hardstyle', 'downtempo'],
   'hip hop': ['hip hop', 'hiphop', 'хип хоп', 'rap', 'рэп', 'trap', 'drill', 'boom bap', 'cloud rap', 'melodic rap'],
   pop: ['pop', 'поп', 'indie pop', 'synth pop', 'synthpop', 'hyperpop', 'dream pop', 'dance pop', 'k pop', 'j pop', 'latin pop'],
   jazz: ['jazz', 'джаз', 'bebop', 'swing', 'smooth jazz', 'jazz fusion'],
@@ -21,17 +23,28 @@ const genres: Record<string, string[]> = {
 const canonical = new Map(Object.entries({ 'фонк': 'phonk', 'рок': 'rock', 'метал': 'metal', 'поп': 'pop',
   'электронная музыка': 'electronic', electronica: 'electronic', edm: 'electronic', hiphop: 'hip hop', 'хип хоп': 'hip hop',
   rap: 'hip hop', 'рэп': 'hip hop', 'джаз': 'jazz', 'фолк': 'folk', 'классика': 'classical', 'шансон': 'chanson',
-  dnb: 'drum and bass', 'drum n bass': 'drum and bass', 'lo fi': 'lofi', 'r b': 'rnb', synthpop: 'synth pop' }))
+  dnb: 'drum and bass', 'drum n bass': 'drum and bass', 'drum bass': 'drum and bass',
+  'lo fi': 'lofi', 'r b': 'rnb', synthpop: 'synth pop', postpunk: 'post punk', 'постпанк': 'post punk',
+  'пост панк': 'post punk' }))
 const descriptors = ['dark', 'chill', 'melancholic', 'sad', 'uplifting', 'happy', 'dreamy', 'atmospheric', 'aggressive',
   'energetic', 'mellow', 'cinematic', 'euphoric', 'nostalgic', 'hypnotic', 'acoustic', 'guitar', 'piano', 'synth', 'strings',
   'cowbell', 'heavy bass', 'sub bass', '808', 'distorted bass', 'bass boosted', 'instrumental', 'vocal', 'female vocal',
   'male vocal', 'vocal chops', 'screamo', 'spoken word', 'half time', 'breaks', 'syncopated', 'minimal', 'lofi', 'distorted',
-  'reverb', 'тёмный', 'меланхоличный', 'атмосферный', 'энергичный', 'гитара', 'пианино', 'инструментал', 'вокал']
+  'reverb', 'ethereal', 'hazy', 'fuzzy', 'dreamscape', 'depressed', 'sorrow', 'doomer', 'uptempo', 'classical',
+  'тёмный', 'меланхоличный', 'атмосферный', 'энергичный', 'гитара', 'пианино', 'инструментал', 'вокал']
 const descriptorAliases = new Map(Object.entries({ 'темный': 'dark', 'меланхоличный': 'melancholic', 'атмосферный': 'atmospheric',
-  'энергичный': 'energetic', 'гитара': 'guitar', 'пианино': 'piano', 'инструментал': 'instrumental', 'вокал': 'vocal' }))
+  'энергичный': 'energetic', 'гитара': 'guitar', 'пианино': 'piano', 'инструментал': 'instrumental', 'вокал': 'vocal',
+  sad: 'melancholic', depressed: 'melancholic', sorrow: 'melancholic', doomer: 'melancholic', happy: 'uplifting',
+  mellow: 'chill', dreamscape: 'dreamy', ethereal: 'atmospheric', uptempo: 'energetic' }))
+const moodTags = new Set(['dark', 'chill', 'melancholic', 'uplifting', 'dreamy', 'atmospheric', 'aggressive',
+  'energetic', 'cinematic', 'euphoric', 'nostalgic', 'hypnotic', 'hazy'])
+const broadGenres = new Set([...Object.keys(genres), 'indie', 'alternative', 'world', 'dance', 'house', 'techno'])
+const specificGenres = new Set(Object.values(genres).flat().map(name => canonical.get(name) ?? name)
+  .filter(name => !broadGenres.has(name)))
 
 export interface MusicFeatures {
   genres: string[]
+  subgenres: string[]
   families: string[]
   tags: string[]
   bpm: number | null
@@ -44,7 +57,7 @@ const phrase = (haystack: string, needle: string) => (' ' + haystack + ' ').incl
 export function musicFeatures(track: Track, acoustic: AcousticFeatures | null = null): MusicFeatures {
   const metadata = track.metadata
   const explicitGenre = field(metadata.genre)
-  const terms = [explicitGenre, ...['tags', 'mood', 'instruments', 'vocals', 'rhythm', 'energy', 'atmosphere', 'bass', 'timbre']
+  const terms = [explicitGenre, ...['subgenre', 'style', 'tags', 'mood', 'instruments', 'vocals', 'rhythm', 'energy', 'atmosphere', 'bass', 'timbre']
     .map(key => field(metadata[key]))].map(normalized)
   const found = new Set<string>()
   const families = new Set<string>()
@@ -70,10 +83,12 @@ export function musicFeatures(track: Track, acoustic: AcousticFeatures | null = 
   if (!found.size) for (const input of explicitGenre.split(/[,;/]/).map(normalized)) {
     if (input.length >= 3 && input.length <= 32 && !['music', 'музыка', 'other', 'unknown', 'none', 'various', 'all'].includes(input)) found.add(input)
   }
-  const tags = descriptors.map(normalized).filter(tag => terms.some(term => phrase(term, tag)))
-    .map(tag => descriptorAliases.get(tag) ?? tag)
+  const descriptorsFound = descriptors.map(normalized).filter(tag => terms.some(term => phrase(term, tag)))
+  const tags = descriptorsFound.filter(tag => !found.has(tag) &&
+    !descriptorsFound.some(other => other !== tag && phrase(other, tag))).map(tag => descriptorAliases.get(tag) ?? tag)
   const n = typeof metadata.bpm === 'number' ? metadata.bpm : Number(field(metadata.bpm))
-  return { genres: [...found], families: [...families], tags: [...new Set(tags)],
+  return { genres: [...found], subgenres: [...found].filter(name => specificGenres.has(name)),
+    families: [...families], tags: [...new Set(tags)],
     bpm: acoustic?.bpm ?? (n >= 40 && n <= 250 ? n : null), acoustic }
 }
 
@@ -101,23 +116,34 @@ function acousticScore(a: AcousticFeatures, b: AcousticFeatures) {
   return 0.31 * spectrum + 0.29 * texture + 0.16 * harmonic + 0.12 * rhythm + 0.12 * pulse
 }
 
+export const minimumSimilarity = 0.65
+export const highSimilarity = 0.79
+
 export class TrackSimilarityService {
-  compare(a: MusicFeatures, b: MusicFeatures): number {
-    const matchingGenres = a.genres.some(genre => b.genres.includes(genre))
-    const family = a.families.some(name => b.families.includes(name))
-    const parentGenre = family && a.families.some(name => b.families.includes(name) && (a.genres.includes(name) || b.genres.includes(name)))
-    const different = a.families.length && b.families.length && !family
-    const tags = a.tags.filter(tag => b.tags.includes(tag)).length
-    const tagScore = tags === 0 ? 0 : tags / Math.sqrt(a.tags.length * b.tags.length)
-    const pulse = a.bpm && b.bpm ? 0.10 * (tempo(a.bpm, b.bpm) - 0.35) : 0
-    const metadata = (matchingGenres ? 0.64 : parentGenre ? 0.60 : family ? 0.38 : 0) + 0.24 * tagScore + pulse
-    if (a.acoustic && b.acoustic) {
-      const sound = acousticScore(a.acoustic, b.acoustic)
-      if (sound < 0.55) return Math.min(metadata, 0.49)
-      return matchingGenres ? 0.75 * sound + 0.25 * Math.min(1, metadata + 0.22) :
-        Math.max(0, sound + (family ? 0.02 : different ? -0.16 : -0.05))
+  assess(a: MusicFeatures, b: MusicFeatures) {
+    const genres = a.genres.filter(genre => b.genres.includes(genre))
+    const families = a.families.filter(name => b.families.includes(name))
+    const parent = families.some(name => a.genres.includes(name) || b.genres.includes(name))
+    const different = a.families.length > 0 && b.families.length > 0 && !families.length
+    const tags = a.tags.filter(tag => b.tags.includes(tag))
+    const tagOverlap = tags.length ? tags.length / Math.sqrt(a.tags.length * b.tags.length) : 0
+    const descriptors = Math.min(0.33, tags.reduce((sum, tag) => sum + (moodTags.has(tag) ? 0.105 : 0.145), 0))
+      * (0.65 + 0.35 * tagOverlap)
+    const tempoMatch = a.bpm && b.bpm ? tempo(a.bpm, b.bpm) : null
+    const pulse = tempoMatch === null ? 0 : 0.18 * tempoMatch - 0.04
+    const subgenres = genres.filter(name => specificGenres.has(name))
+    const genre = subgenres.length >= 2 ? 0.71 : subgenres.length ? 0.60 :
+      genres.length ? 0.48 : parent ? 0.39 : families.length ? 0.28 : 0
+    const tagOnly = !genre && tags.length >= 3 && tags.some(tag => !moodTags.has(tag)) && !different ? 0.43 : 0
+    let score = different && !genres.length ? 0 : genre + tagOnly + descriptors + pulse
+    const sound = a.acoustic && b.acoustic ? acousticScore(a.acoustic, b.acoustic) : null
+    if (sound !== null) {
+      if (sound < 0.55) score = Math.min(score, 0.49)
+      else if (different && !genres.length) score = sound - 0.24
+      else score = Math.max(sound - (genre ? 0.02 : 0.07), 0.72 * sound + 0.28 * Math.min(1, score))
     }
-    if (different && !matchingGenres) return 0
-    return matchingGenres || family ? Math.min(1, metadata) : tags >= 3 ? 0.54 + 0.15 * tagScore + pulse : 0
+    return { score: Math.max(0, Math.min(1, score)), genres, subgenres, families, tags, tempoMatch, sound }
   }
+
+  compare(a: MusicFeatures, b: MusicFeatures): number { return this.assess(a, b).score }
 }

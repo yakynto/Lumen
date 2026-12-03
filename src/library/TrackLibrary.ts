@@ -348,6 +348,31 @@ export class TrackLibrary {
       return Number(this.db.prepare('INSERT INTO playlists (name) VALUES (?)').run(action.name).lastInsertRowid)
     }
     switch (action.kind) {
+      case 'removeFavorites': {
+        let removed = 0
+        this.transaction(() => {
+          const clear = this.db.prepare('UPDATE tracks SET favorite=0 WHERE provider_id=? AND track_id=? AND favorite=1')
+          for (const track of action.tracks) removed += Number(clear.run(track.providerId, track.trackId).changes)
+        })
+        return removed
+      }
+      case 'addTracksToPlaylists': {
+        let added = 0
+        this.transaction(() => {
+          const ids = new Set(action.playlistIds)
+          if (action.newPlaylistName !== undefined) {
+            ids.add(this.apply({ kind: 'createPlaylist', name: action.newPlaylistName })!)
+          }
+          const exists = this.db.prepare('SELECT 1 FROM playlists WHERE id=?')
+          const append = this.db.prepare(`INSERT INTO playlist_tracks (playlist_id, provider_id, track_id)
+            VALUES (?, ?, ?) ON CONFLICT(playlist_id, provider_id, track_id) DO NOTHING`)
+          for (const id of ids) {
+            if (!exists.get(id)) throw new Error('Unknown playlist')
+            for (const track of action.tracks) added += Number(append.run(id, track.providerId, track.trackId).changes)
+          }
+        })
+        return added
+      }
       case 'favoritePlaylist': {
         let added = 0
         this.transaction(() => {

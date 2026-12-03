@@ -1,13 +1,19 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Cloud, Download, FolderOpen, Keyboard, Monitor, Network, Palette, RotateCcw, Settings, Upload } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Check, Cloud, Download, FolderOpen, Keyboard, Monitor, Network, Palette, RotateCcw, Settings, Upload } from 'lucide-react'
 import { ZapretPage } from './zapret/ZapretPage'
 import { acceptPreferences, usePreferences } from '../store/preferences'
 import { useLibrary } from '../store/useLibrary'
 import type { TransferDirection, TransferKind } from '../types/desktop'
-import { defaults, shortcutActions, shortcutOf, showShortcut, type AppSettings, type ShortcutAction } from '../types/settings'
+import { defaults, fullscreenDefaults, fullscreenGlowDefaults, fullscreenGlowRanges, fullscreenScaleRange, fullscreenStyles,
+  shortcutActions, shortcutOf, showShortcut, type AppSettings, type FullscreenAppearance, type FullscreenStyle,
+  type ShortcutAction } from '../types/settings'
 import { ImportFolders } from './CollectionPages'
 import { PageHeader } from './LibraryPages'
 import { ProviderIcon } from './ui'
+import { FullscreenPreview } from './Player'
+import { ThemePicker } from './ThemePicker'
+import { defaultThemeId } from '../themes/ThemeRegistry'
+import type { LibraryTrack } from '../types/library'
 
 function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return <section className="settings-group" id={'settings-' + id}><h2>{title}</h2>{children}</section>
@@ -23,7 +29,12 @@ const shortcutNames: Record<ShortcutAction, [string, string]> = {
   previous: ['Предыдущий трек', 'Previous track'], forward: ['Перемотать вперёд', 'Seek forward'], back: ['Перемотать назад', 'Seek back'],
 }
 
-export function SettingsPage() {
+const fullscreenStyleNames: Record<FullscreenStyle, [string, string]> = {
+  'blurred-artwork': ['Размытая обложка', 'Blurred artwork'],
+  'ambient-glow': ['Ambient Glow', 'Ambient Glow'],
+}
+
+export function SettingsPage({ openFullscreen, track }: { openFullscreen: () => void; track: LibraryTrack | undefined }) {
   const [zapretOpen, setZapretOpen] = useState(false)
   const settings = usePreferences()
   const { status, library, busy, update, refresh, importBatch } = useLibrary()
@@ -31,6 +42,9 @@ export function SettingsPage() {
   const [notice, setNotice] = useState('')
   const [capturing, setCapturing] = useState<ShortcutAction>()
   const [online, setOnline] = useState(navigator.onLine)
+  const [fullscreenDraft, setFullscreenDraft] = useState<Partial<FullscreenAppearance>>({})
+  const fullscreenWrite = useRef<Promise<void> | null>(null)
+  const appearance = { ...settings, ...fullscreenDraft }
   const tr = (ru: string, en: string) => settings.language === 'en' ? en : ru
   const groups = [
     ['general', tr('Основные', 'General'), Settings], ['appearance', tr('Внешний вид', 'Appearance'), Palette],
@@ -49,6 +63,30 @@ export function SettingsPage() {
   function change(patch: Partial<AppSettings>) {
     setNotice('')
     void settings.save(patch).catch(() => setNotice(tr('Не удалось сохранить настройку.', 'Could not save the setting.')))
+  }
+  function changeFullscreen(patch: Partial<FullscreenAppearance>) {
+    setNotice('')
+    setFullscreenDraft(previous => ({ ...previous, ...patch }))
+    const write = settings.save(patch)
+    fullscreenWrite.current = write
+    void write.catch(() => setNotice(tr('Не удалось сохранить настройку.', 'Could not save the setting.'))).finally(() => {
+      if (fullscreenWrite.current === write) {
+        fullscreenWrite.current = null
+        setFullscreenDraft({})
+      }
+    })
+  }
+  function fullscreenRange(key: keyof typeof fullscreenDefaults | keyof typeof fullscreenGlowDefaults, label: string,
+    { min, max }: { min: number; max: number }) {
+    const value = appearance[key]
+    return <Row key={key} label={label}>
+      <span className="settings-range">
+        <input type="range" min={min} max={max} value={value} aria-label={label} aria-valuetext={value + '%'}
+          style={{ '--range-fill': (value - min) / (max - min) * 100 + '%' } as CSSProperties}
+          onChange={event => changeFullscreen({ [key]: Number(event.currentTarget.value) })} />
+        <output>{value}%</output>
+      </span>
+    </Row>
   }
   function toggle<K extends keyof AppSettings>(key: K, label: string, hint?: string, disabled = false) {
     return <Row label={label} {...(hint ? { hint } : {})}>
@@ -103,18 +141,17 @@ export function SettingsPage() {
       </Row>
       {toggle('restoreTrack', tr('Восстанавливать последний трек и позицию', 'Restore last track and position'))}
       {toggle('restoreQueue', tr('Восстанавливать очередь', 'Restore the queue'))}
-      {toggle('autoplay', tr('Воспроизводить при запуске', 'Play on startup'),
-        tr('Возобновляет восстановленный трек или запускает первый в очереди.', 'Resumes the restored track or starts the first item in the queue.'),
-        !settings.restoreTrack && !settings.restoreQueue)}
     </Group>
     <Group id="appearance" title={groups[1][1]}>
-      <Row label={tr('Тема', 'Theme')}><span className="settings-note">{tr('Тёмно-фиолетовая Lumen', 'Lumen dark violet')}</span></Row>
+      <ThemePicker label={tr('Темы оформления', 'Themes')} select={theme => change({ theme })} />
+      {settings.theme === defaultThemeId && <>
       <Row label={tr('Акцент', 'Accent color')}>
         <input type="color" value={settings.accent} onChange={event => change({ accent: event.currentTarget.value })} />
       </Row>
       <Row label={tr('Основной фон', 'Main background')}>
         <input type="color" value={settings.background} onChange={event => change({ background: event.currentTarget.value })} />
       </Row>
+      </>}
       <Row label={tr('Масштаб интерфейса', 'Interface scale')}>
         <select className="select" value={settings.scale} onChange={event => change({ scale: Number(event.currentTarget.value) })}>
           {[...new Set([80, 90, 100, 110, 125, settings.scale])].sort((a, b) => a - b).map(value =>
@@ -131,9 +168,62 @@ export function SettingsPage() {
           onChange={event => change({ glowIntensity: Number(event.currentTarget.value) })} /><output>{settings.glowIntensity}%</output></span>
       </Row>
       {toggle('animations', tr('Анимации', 'Animations'))}
-      <button className="button" type="button" onClick={() => change({ accent: defaults.accent, background: defaults.background })}>
+      {settings.theme === defaultThemeId && <button className="button" type="button" onClick={() => change({ accent: defaults.accent, background: defaults.background })}>
         <RotateCcw size={15} />{tr('Восстановить палитру', 'Reset colors')}
-      </button>
+      </button>}
+      <section className="settings-fullscreen" aria-labelledby="settings-fullscreen-heading">
+        <h3 id="settings-fullscreen-heading">{tr('Полноэкранный плеер', 'Fullscreen player')}</h3>
+        <fieldset className="fullscreen-style-picker">
+          <legend>{tr('Стиль плеера', 'Player style')}</legend>
+          <div className="fullscreen-style-options">
+            {fullscreenStyles.map(style => <label key={style} className="fullscreen-style-option">
+              <input type="radio" name="fullscreen-style" value={style} checked={appearance.fullscreenStyle === style}
+                onChange={() => changeFullscreen({ fullscreenStyle: style })} />
+              <span className="fullscreen-style-card">
+                <span className="fullscreen-style-miniature" data-style={style} aria-hidden="true"><i /></span>
+                <span>{tr(...fullscreenStyleNames[style])}</span>
+                <Check className="fullscreen-style-check" size={15} aria-hidden="true" />
+              </span>
+            </label>)}
+          </div>
+        </fieldset>
+        <Row label={tr('Цвет фона', 'Background color')}>
+          <select className="select" value={appearance.fullscreenBackgroundSource}
+            onChange={event => changeFullscreen({ fullscreenBackgroundSource: event.currentTarget.value === 'theme' ? 'theme' : 'artwork' })}>
+            <option value="artwork">{tr('Цвет обложки', 'Artwork color')}</option>
+            <option value="theme">{tr('Цвет темы', 'Theme color')}</option>
+          </select>
+        </Row>
+        <FullscreenPreview appearance={appearance} glow={settings.glow && settings.glowIntensity > 0} track={track} />
+        <div className="fullscreen-preview-actions">
+          <button id="open-fullscreen-preview" className="button" type="button" onClick={() => {
+            const write = fullscreenWrite.current
+            if (write) void write.then(openFullscreen, () => {})
+            else openFullscreen()
+          }}><Monitor size={15} />{tr('Открыть полноэкранный плеер', 'Open fullscreen player')}</button>
+        </div>
+        {([
+          ['fullscreenScale', tr('Масштаб всего плеера', 'Player scale')],
+          ['fullscreenCover', tr('Размер обложки', 'Artwork size')],
+          ['fullscreenText', tr('Размер названия и исполнителя', 'Title and artist size')],
+          ['fullscreenControls', tr('Размер кнопок управления', 'Playback button size')],
+          ['fullscreenProgress', tr('Ширина полосы прогресса', 'Progress bar width')],
+        ] as const).map(([key, label]) => fullscreenRange(key, label, fullscreenScaleRange))}
+        <button className="button" type="button" onClick={() => changeFullscreen(fullscreenDefaults)}>
+          <RotateCcw size={15} />{tr('Сбросить настройки', 'Reset sizing')}
+        </button>
+        {appearance.fullscreenStyle === 'ambient-glow' && <fieldset className="fullscreen-glow-settings">
+          <legend>Ambient Glow</legend>
+          {([
+            ['fullscreenGlowIntensity', tr('Интенсивность свечения', 'Glow intensity')],
+            ['fullscreenGlowSize', tr('Размер области свечения', 'Glow area size')],
+            ['fullscreenGlowBlur', tr('Размытие свечения', 'Glow blur')],
+          ] as const).map(([key, label]) => fullscreenRange(key, label, fullscreenGlowRanges[key]))}
+          <button className="button" type="button" onClick={() => changeFullscreen(fullscreenGlowDefaults)}>
+            <RotateCcw size={15} />{tr('Сбросить свечение', 'Reset glow')}
+          </button>
+        </fieldset>}
+      </section>
     </Group>
     <Group id="local" title={groups[2][1]}>
       <div className="toolbar">

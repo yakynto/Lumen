@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { defaults, type AppSettings } from '../types/settings'
+import { ThemeManager } from '../themes/ThemeManager'
 
 interface Preferences extends AppSettings {
   save(patch: Partial<AppSettings> | 'reset'): Promise<void>
@@ -12,10 +13,7 @@ function applyAppearance(settings: AppSettings) {
   root.lang = settings.language
   root.dataset.compact = String(settings.compact)
   root.dataset.animations = String(settings.animations)
-  root.style.setProperty('--bg', settings.background)
-  root.style.setProperty('--accent', settings.accent)
-  root.style.setProperty('--active', settings.accent === defaults.accent
-    ? '#C4B5FD' : 'color-mix(in srgb, var(--accent) 72%, white)')
+  ThemeManager.apply(root, settings, settings.animations && !matchMedia('(prefers-reduced-motion: reduce)').matches)
   root.style.setProperty('--glow-opacity', String(settings.glowIntensity / 100))
 }
 
@@ -51,7 +49,7 @@ export async function loadPreferences() {
       if (typeof previous?.[key] === 'boolean') patch[key] = previous[key]
     }
     await save(patch)
-  } catch (error) { console.error('Lumen preferences:', error) }
+  } catch (error) { console.error('Lumen preferences:', error); acceptPreferences(defaults) }
 }
 
 export const providerEnabled = (id: string) => !usePreferences.getState().disabledProviders.includes(id)

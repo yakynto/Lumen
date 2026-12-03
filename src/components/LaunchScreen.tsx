@@ -1,5 +1,6 @@
 import { t } from '../renderer/language'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
   AudioLines, Cloud, FolderClosed, Heart, History, House, ListMusic, PanelLeftClose, PanelLeftOpen,
   PanelRightOpen, Search, Settings, X,
@@ -8,6 +9,7 @@ import { useLibrary } from '../store/useLibrary'
 import { canPlay, playback, useCurrentTrack } from '../store/usePlayback'
 import { usePreferences } from '../store/preferences'
 import { useRecommendations } from '../store/useRecommendations'
+import { Recommendations } from './Recommendations'
 import { trackKey } from '../types/track'
 import type { LibraryTrack } from '../types/library'
 import {
@@ -28,7 +30,7 @@ const navigation = [
     { id: 'favorites', label: 'Любимые треки', icon: Heart }, { id: 'history', label: 'История', icon: History },
     { id: 'playlists', label: 'Плейлисты', icon: ListMusic }],
 ] as const
-type Page = typeof navigation[number][number]['id'] | 'settings' | 'playlist'
+type Page = typeof navigation[number][number]['id'] | 'settings' | 'playlist' | 'recommendations'
 const sideMedia = '(max-width: 1090px)'
 
 function useNarrow() {
@@ -76,6 +78,7 @@ export function LaunchScreen() {
   const current = tracks.find(item => trackKey(item) === selected) ??
     (selection?.searchOnly ? selection : playingTrack)
   const playlist = playlists.find(item => item.id === playlistId)
+  const onPlaylistPage = page === 'playlist' || page === 'playlists'
   function showPanel(value: boolean) {
     if (!narrow) { setPanel(value); return }
     clearTimeout(drawerTimer.current)
@@ -137,17 +140,23 @@ export function LaunchScreen() {
       void update({ kind: 'playlistTrack', id, track: { providerId: track.providerId, trackId: track.trackId }, value })
     },
   }
-  async function setFull(active: boolean) {
+  const fullscreenReturnFocus = useRef('enter-fullscreen')
+  async function setFull(active: boolean, returnFocus = 'enter-fullscreen') {
     if (fullscreenRequest.current || active === fullscreen) return
     fullscreenRequest.current = true
     try {
-      if (!active && motionAllowed()) {
-        setFullscreenClosing(true)
-        await new Promise(resolve => setTimeout(resolve, fullscreenMotionMs))
+      if (!active && document.documentElement.dataset.animations !== 'false') {
+        const player = document.querySelector<HTMLElement>('.full-player')
+        player?.style.setProperty('--fullscreen-exit-opacity', getComputedStyle(player).opacity)
+        flushSync(() => setFullscreenClosing(true))
+        const exit = player?.getAnimations().find(animation =>
+          animation instanceof CSSAnimation && animation.animationName === 'fullscreen-exit')
+        await exit?.finished.catch(() => {})
       }
       await window.lumen.fullscreen(active)
       setFullscreen(active)
-      if (!active) requestAnimationFrame(() => document.getElementById('enter-fullscreen')?.focus())
+      if (active) fullscreenReturnFocus.current = returnFocus
+      else requestAnimationFrame(() => document.getElementById(fullscreenReturnFocus.current)?.focus())
     } catch {
       useLibrary.setState({ message: t("Не удалось изменить режим окна.") })
     } finally { setFullscreenClosing(false); fullscreenRequest.current = false }
@@ -167,7 +176,8 @@ export function LaunchScreen() {
   useEffect(() => window.lumen.onImportProgress(progress => useLibrary.setState({ progress })), [])
   useEffect(() => window.lumen.onLibraryChanged(() => { void refresh() }), [refresh])
   useEffect(() => window.lumen.zapret.onNotice(message => useLibrary.setState({ message })), [])
-  useLayoutEffect(() => { main.current?.scrollTo(0, 0) }, [page, playlistId])
+  const pageStage = onPlaylistPage ? 'playlists' : page
+  useLayoutEffect(() => { main.current?.scrollTo(0, 0) }, [pageStage])
   useEffect(() => {
     if (fullscreen) document.getElementById('exit-fullscreen')?.focus()
     else if (page === 'search' && shortcutFocus.current) {
@@ -198,7 +208,10 @@ export function LaunchScreen() {
     case 'home':
       content = <Home library={library} actions={actions} busy={busy} ready={!!status} canImport={localEnabled} add={() => { void importBatch() }}
         nav={{ local: () => go('local'), history: () => go('history'), favorites: () => go('favorites'),
-          playlists: () => go('playlists'), playlist: openPlaylist }} />
+          playlists: () => go('playlists'), playlist: openPlaylist, recommendations: () => go('recommendations') }} />
+      break
+    case 'recommendations':
+      content = <Recommendations library={library.tracks} actions={actions} onBack={() => go('home')} />
       break
     case 'search':
       content = <SearchPage key="all" tracks={tracks} revision={library.searchRevision} providers={searchProviders} query={query} setQuery={setQuery}
@@ -219,15 +232,15 @@ export function LaunchScreen() {
       content = <FavoritesPage tracks={tracks} actions={actions} selected={selected} />
       break
     case 'playlists':
-      content = <PlaylistsPage playlists={playlists} open={openPlaylist} update={update} ready={!!status}
-        soundCloudEnabled={!disabledProviders.includes('soundcloud')} />
-      break
     case 'playlist':
-      content = playlist ? <PlaylistPage key={playlist.id} playlist={playlist} tracks={tracks}
-        actions={actions} selected={selected} close={() => go('playlists')} /> : <MissingPlaylist close={() => go('playlists')} />
+      content = <PlaylistsPage playlists={playlists} open={openPlaylist} update={update} ready={!!status}
+        selectedId={page === 'playlist' ? playlistId : undefined} soundCloudEnabled={!disabledProviders.includes('soundcloud')}>
+        {page === 'playlist' && (playlist ? <PlaylistPage key={playlist.id} playlist={playlist} tracks={tracks}
+          actions={actions} selected={selected} close={() => go('playlists')} /> : <MissingPlaylist close={() => go('playlists')} />)}
+      </PlaylistsPage>
       break
     case 'settings':
-      content = <SettingsPage />
+      content = <SettingsPage track={current} openFullscreen={() => { void setFull(true, 'open-fullscreen-preview') }} />
       break
   }
   return <><div className={'shell' + (collapsed ? ' collapsed' : '')} inert={fullscreen || undefined}
@@ -256,7 +269,7 @@ export function LaunchScreen() {
             {navigation.map((group, index) => <div className="nav-group" key={group[0].id}>
               {index > 0 && <h2>{t("Медиатека")}</h2>}
               {group.map(({ id, label, icon: Icon }) => <button key={id} type="button" title={t(label)} aria-label={t(label)}
-                aria-current={page === id ? 'page' : undefined} className="nav-item" onClick={() => go(id)}>
+                aria-current={pageStage === id || (id === 'home' && page === 'recommendations') ? 'page' : undefined} className="nav-item" onClick={() => go(id)}>
                 <Icon size={17} strokeWidth={1.65} /><span>{t(label)}</span>
               </button>)}
             </div>)}
@@ -274,7 +287,7 @@ export function LaunchScreen() {
         </div>
       </aside>
       <main ref={main} className="main-view">
-        <div className="page-content"><div className="page-stage" key={page === 'playlist' ? 'playlist-' + playlistId : page}>
+        <div className="page-content"><div className="page-stage" key={pageStage}>
           {!status && message ? <div className="load-error">{message}
           <button type="button" className="button" onClick={() => { void refresh() }}>{t("Повторить")}</button></div> : content}</div></div>
       </main>

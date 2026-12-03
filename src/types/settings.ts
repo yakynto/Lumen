@@ -1,3 +1,5 @@
+import { defaultThemeId, ThemeRegistry } from '../themes/ThemeRegistry'
+
 export const defaultShortcuts = {
   search: 'Ctrl+KeyK', play: 'Space', mute: 'KeyM', next: 'KeyN', previous: 'KeyP',
   forward: 'ArrowRight', back: 'ArrowLeft',
@@ -5,14 +7,35 @@ export const defaultShortcuts = {
 export type ShortcutAction = keyof typeof defaultShortcuts
 export const shortcutActions = Object.keys(defaultShortcuts) as ShortcutAction[]
 
-export interface AppSettings {
+export const fullscreenDefaults = {
+  fullscreenScale: 100, fullscreenCover: 100, fullscreenText: 100, fullscreenControls: 100, fullscreenProgress: 100,
+}
+export const fullscreenScaleRange = { min: 50, max: 150 }
+
+export const fullscreenStyles = ['blurred-artwork', 'ambient-glow'] as const
+export type FullscreenStyle = typeof fullscreenStyles[number]
+export const fullscreenGlowDefaults = {
+  fullscreenGlowIntensity: 55, fullscreenGlowSize: 100, fullscreenGlowBlur: 100,
+}
+export const fullscreenGlowRanges = {
+  fullscreenGlowIntensity: { min: 0, max: 100 },
+  fullscreenGlowSize: { min: 50, max: 200 },
+  fullscreenGlowBlur: { min: 50, max: 200 },
+}
+export type FullscreenAppearance = typeof fullscreenDefaults & typeof fullscreenGlowDefaults & {
+  fullscreenStyle: FullscreenStyle
+  fullscreenBackgroundSource: 'artwork' | 'theme'
+}
+
+export interface AppSettings extends FullscreenAppearance {
   language: 'ru' | 'en'
   login: boolean
   minimizeToTray: boolean
   close: 'quit' | 'tray'
   restoreTrack: boolean
   restoreQueue: boolean
-  autoplay: boolean
+  autoplay: false
+  theme: string
   accent: string
   background: string
   scale: number
@@ -29,9 +52,14 @@ export interface AppSettings {
 }
 
 export const defaults: AppSettings = {
+  ...fullscreenDefaults,
+  ...fullscreenGlowDefaults,
+  fullscreenStyle: 'blurred-artwork',
+  fullscreenBackgroundSource: 'artwork',
   language: 'ru', login: false, minimizeToTray: false, close: 'quit',
   restoreTrack: true, restoreQueue: true, autoplay: false,
-  accent: '#a78bfa', background: '#06050a', scale: 100, compact: false, collapsed: false,
+  theme: defaultThemeId, accent: ThemeRegistry.get(defaultThemeId).tokens.accent,
+  background: ThemeRegistry.get(defaultThemeId).tokens.bg, scale: 100, compact: false, collapsed: false,
   panel: true, glow: true, glowIntensity: 42, animations: true, autoScan: false,
   disabledProviders: [], hotkeys: true, shortcuts: defaultShortcuts,
 }
@@ -55,7 +83,12 @@ export function settingsWith(base: AppSettings, value: unknown): AppSettings {
   const result = { ...base }
   for (const [key, input] of Object.entries(patch)) {
     switch (key) {
-      case 'login': case 'minimizeToTray': case 'restoreTrack': case 'restoreQueue': case 'autoplay':
+      case 'autoplay':
+        // Older profiles and backups may still contain this setting.
+        if (typeof input !== 'boolean') throw new Error('Invalid setting')
+        result.autoplay = false
+        break
+      case 'login': case 'minimizeToTray': case 'restoreTrack': case 'restoreQueue':
       case 'compact': case 'collapsed': case 'panel': case 'glow': case 'animations': case 'autoScan': case 'hotkeys':
         if (typeof input !== 'boolean') throw new Error('Invalid setting')
         result[key] = input
@@ -72,10 +105,32 @@ export function settingsWith(base: AppSettings, value: unknown): AppSettings {
         if (typeof input !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(input)) throw new Error('Invalid color')
         result[key] = input.toLowerCase()
         break
+      case 'theme':
+        result.theme = ThemeRegistry.get(input).id
+        break
       case 'scale': case 'glowIntensity': {
         const min = key === 'scale' ? 80 : 0
         const max = key === 'scale' ? 125 : 100
         if (typeof input !== 'number' || !Number.isInteger(input) || input < min || input > max) throw new Error('Invalid value')
+        result[key] = input
+        break
+      }
+      case 'fullscreenScale': case 'fullscreenCover': case 'fullscreenText': case 'fullscreenControls': case 'fullscreenProgress':
+        if (typeof input !== 'number' || !Number.isInteger(input) ||
+            input < fullscreenScaleRange.min || input > fullscreenScaleRange.max) throw new Error('Invalid fullscreen size')
+        result[key] = input
+        break
+      case 'fullscreenStyle':
+        if (typeof input !== 'string' || !fullscreenStyles.some(style => style === input)) throw new Error('Invalid fullscreen style')
+        result.fullscreenStyle = input as FullscreenStyle
+        break
+      case 'fullscreenBackgroundSource':
+        if (input !== 'artwork' && input !== 'theme') throw new Error('Invalid fullscreen background source')
+        result.fullscreenBackgroundSource = input
+        break
+      case 'fullscreenGlowIntensity': case 'fullscreenGlowSize': case 'fullscreenGlowBlur': {
+        const { min, max } = fullscreenGlowRanges[key]
+        if (typeof input !== 'number' || !Number.isInteger(input) || input < min || input > max) throw new Error('Invalid fullscreen glow')
         result[key] = input
         break
       }

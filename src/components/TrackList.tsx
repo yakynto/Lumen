@@ -128,11 +128,12 @@ export function TrackMenu({ track, actions, queue, onRemove, onHide, toggleCurre
   </div>
 }
 
-export function TrackList({ tracks, actions, selected, empty = t("Треки не найдены"), groupBy, limit = 120, onMove, onRemove }: {
+export function TrackList({ tracks, actions, selected, empty = t("Треки не найдены"), groupBy, limit = 120, onMove, onRemove, selection }: {
   tracks: LibraryTrack[]; actions: TrackActions; selected: string | null; empty?: string
   groupBy?: 'none' | 'artist' | 'album' | 'genre'; limit?: number
   onMove?: ((track: LibraryTrack, target: LibraryTrack) => void) | undefined
   onRemove?: ((track: LibraryTrack) => void) | undefined
+  selection?: { active: boolean; keys: ReadonlySet<string>; choose: (key: string, range: boolean) => void }
 }) {
   const [visible, setVisible] = useState(limit)
   const drag = useReorderDrag<string>('playlist', (from, to) => {
@@ -162,10 +163,17 @@ export function TrackList({ tracks, actions, selected, empty = t("Треки н�
       {rows.map((track, index) => {
         const key = trackKey(track)
         const active = activeKey === key
+        const choosing = selection?.active
         const label = active && playing ? t("Пауза") : t("Воспроизвести")
         return <div key={key}
-        className={'track-row track-grid' + (selected === key ? ' is-selected' : '') + (active ? ' is-current' : '') + drag.classFor(key)}
+        className={'track-row track-grid' + (!choosing && selected === key ? ' is-selected' : '') + (active ? ' is-current' : '') +
+          (choosing ? ' track-row-choosing' : '') + (choosing && selection.keys.has(key) ? ' is-checked' : '') + drag.classFor(key)}
         {...(onMove ? drag.row(key) : {})}
+        onClick={selection && (event => {
+          if (event.detail > 1 || (!selection.active && !event.ctrlKey && !event.shiftKey)) return
+          if (!(event.target instanceof Element) || event.target.closest('input, a, .track-menu-anchor, .track-menu')) return
+          selection.choose(key, event.shiftKey)
+        })}
         onContextMenu={event => {
           event.preventDefault()
           if (event.target instanceof Element && event.target.closest('.track-menu')) return
@@ -181,13 +189,25 @@ export function TrackList({ tracks, actions, selected, empty = t("Треки н�
             const target = tracks[index + (event.key === 'ArrowUp' ? -1 : 1)]
             if (target) onMove(track, target)
           }}><GripVertical size={13} /></button>}
-        {canPlay(track) ? <button type="button" className={'track-play' + (active ? ' active-track' : '')}
-          aria-label={label + ' · ' + track.title} title={label} onClick={() => active ? playback.toggle() : actions.play(track, tracks)}>
+        {choosing ? <input className="track-select-check" type="checkbox" checked={selection.keys.has(key)}
+          aria-label={t('Выбрать трек · ') + track.title} onChange={event => {
+            selection.choose(key, event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey)
+          }} /> : canPlay(track) ? <button type="button" className={'track-play' + (active ? ' active-track' : '')}
+          aria-label={label + ' · ' + track.title} title={label} onClick={event => {
+            if (selection && (event.ctrlKey || event.shiftKey)) return
+            if (active) playback.toggle()
+            else actions.play(track, tracks)
+          }}>
           <span className="track-number">{index + 1}</span>{active && playing ? <Pause size={14} /> : <Play size={14} />}
         </button> : <span className="track-number">{index + 1}</span>}
         </span>
-        <button type="button" className="track-identity" onClick={() => actions.select(track)}
-          onDoubleClick={() => canPlay(track) && actions.play(track, tracks)} title={track.title}>
+        <button type="button" className="track-identity" onClick={event => {
+          if (selection && (selection.active || event.ctrlKey || event.shiftKey)) return
+          actions.select(track)
+        }} onDoubleClick={event => {
+          if (selection && (selection.active || event.ctrlKey || event.shiftKey)) return
+          if (canPlay(track)) actions.play(track, tracks)
+        }} title={track.title}>
           <Cover track={track} /><span className="track-text"><strong>{track.title}</strong>
             <small className={track.missing ? 'missing-file' : undefined}>{track.missing ? t("Файл недоступен") : artistName(track)}</small></span>
         </button>
@@ -196,6 +216,8 @@ export function TrackList({ tracks, actions, selected, empty = t("Треки н�
           ? <a className="track-source source-label" href={track.metadata.permalink} target="_blank" rel="noreferrer"
             title={t("Открыть на SoundCloud · ") + track.title}><ProviderIcon provider={track.providerId} /><span className="truncate">SoundCloud</span></a>
           : <span className="track-source source-label"><ProviderIcon provider={track.providerId} /><span className="truncate">{actions.sourceName(track.providerId)}</span></span>}
+        {onRemove ? <IconButton className="track-row-favorite" icon={Heart} label={track.favorite ? t("Убрать из любимых") : t("В любимые")}
+          aria-pressed={!!track.favorite} onClick={() => actions.favorite(track)} /> : null}
         <span className="column-time">{duration(track.durationMs)}</span>
         <TrackMenu track={track} actions={actions} queue={tracks} onRemove={onRemove} />
       </div>})}

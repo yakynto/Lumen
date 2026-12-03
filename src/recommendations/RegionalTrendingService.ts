@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ChartSource } from '../types/recommendations'
 import { normalized } from './recordings'
+import { appleMusicCharts } from './AppleMusicCharts'
 
 export const day = 86_400_000
 const countries = ['RU', 'KZ', 'BY', 'UZ', 'AM', 'AZ', 'KG', 'TJ', 'TM']
@@ -39,6 +40,8 @@ export class RegionalTrendingService {
   private backoffUntil = 0
 
   constructor(private readonly request: ChartRequest) {}
+
+  appleCharts(signal: AbortSignal) { return appleMusicCharts(this.request, signal) }
 
   private async radio(country: string | null, days: 7 | 30, signal: AbortSignal) {
     if (Date.now() < this.backoffUntil) return null

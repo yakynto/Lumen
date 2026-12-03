@@ -76,6 +76,18 @@ export const useLibrary = create<State>((set, get) => ({
     try {
       const result = await window.lumen.updateLibrary(action)
       const library = preserveMissing(result.library, get().library)
+      if (action.kind === 'removeFavorites' && result.removedFavorites !== undefined) {
+        set({ library, message: result.removedFavorites > 0
+          ? t('Убрано из любимых: {tracks}', { tracks: countLabel(result.removedFavorites) })
+          : t('Выбранных треков уже нет в любимых.') })
+        return result.removedFavorites
+      }
+      if (action.kind === 'addTracksToPlaylists' && result.addedPlaylistTracks !== undefined) {
+        set({ library, message: result.addedPlaylistTracks > 0
+          ? t('Выбранные треки добавлены в плейлисты.')
+          : t('Все выбранные треки уже есть в этих плейлистах.') })
+        return result.addedPlaylistTracks
+      }
       if (action.kind === 'favoritePlaylist' && result.addedFavorites !== undefined) {
         set({ library, message: result.addedFavorites > 0
           ? t('Добавлено в любимые: {tracks}', { tracks: countLabel(result.addedFavorites) })

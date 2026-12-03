@@ -10,6 +10,8 @@ import { RecommendationCache } from '../src/recommendations/RecommendationCache'
 import { RecommendationService } from '../src/recommendations/RecommendationService'
 import { RegionalTrendingService, type ChartSelection } from '../src/recommendations/RegionalTrendingService'
 import { musicFeatures, TrackSimilarityService } from '../src/recommendations/TrackSimilarityService'
+import { trackLanguage } from '../src/recommendations/trackLanguage'
+import { trackPopularity } from '../src/recommendations/trackPopularity'
 import { matchesRecording } from '../src/recommendations/recordings'
 import { soundCloudAvailability } from '../src/main/recommendationAvailability'
 import { trackKey, type Track } from '../src/types/track'
@@ -35,23 +37,30 @@ function harness(db: ReturnType<typeof openDatabase>) {
     provider: 'tuneping', countries: ['KZ', 'RU'], through: '2026-11-29',
   }, entries: chart.map(track => ({ title: track.title, artist: track.artist! })) }
   const radio = vi.spyOn(charts, 'radioCharts').mockResolvedValue(selection)
+  const apple = vi.spyOn(charts, 'appleCharts').mockResolvedValue({
+    source: { ...selection.source, provider: 'appleMusic', through: selection.source.through! }, limited: false,
+    entries: chart.map((track, index) => ({ id: track.trackId, title: track.title, artist: track.artist!,
+      durationMs: track.durationMs!, rank: index + 1, score: 1 - index * 0.1 })),
+  })
   const search = vi.fn(async (query: string) => ({ tracks: chart.find(item => query.includes(item.title)) ? chart : alternatives,
     next: [], failed: [] }))
+  const chartPlayable = vi.fn(async (_track: Track): Promise<'playable' | 'blocked' | 'unknown'> => 'playable')
   const service = new RecommendationService(cache, audio, charts, {
     tracks: () => library.tracks(), providers: () => ['local', 'soundcloud'], catalogs: () => ['soundcloud'],
     chartProvider: 'soundcloud', search, available: async track => track.trackId !== '25',
+    chartPlayable,
   })
   const like = (track: Track, value = true) => {
     library.retainCatalogTracks([track], { kind: 'favorite', track, value })
   }
-  return { service, cache, library, radio, search, like, selection, audio }
+  return { service, cache, library, radio, apple, search, chartPlayable, like, selection, audio }
 }
 
 describe('recommendations', () => {
   it('keeps the ordered regional selection when likes change and applies the latest profile on manual refresh', async () => {
     const db = openDatabase(':memory:')
     try {
-      const { service, like, radio, search } = harness(db)
+      const { service, like, apple, search } = harness(db)
       const regional = await service.get('normal')
       expect(regional).toMatchObject({ mode: 'popular', tracks: chart.map(item => ({ trackId: item.trackId })),
         source: { countries: ['KZ', 'RU'] } })
@@ -61,15 +70,15 @@ describe('recommendations', () => {
       like(chart[0]!, false)
       like(phonk[0]!)
       expect(await service.get('normal')).toEqual(regional)
-      expect(radio).toHaveBeenCalledTimes(1)
-      const mixed = await service.get('refresh')
-      expect(mixed).toMatchObject({ mode: 'mixed', source: { provider: 'tuneping' } })
+      expect(apple).toHaveBeenCalledTimes(1)
+      const personal = await service.get('refresh')
+      expect(personal).toMatchObject({ mode: 'personal', source: null, tracks: [alternatives[0], alternatives[1], alternatives[2]] })
       for (const track of phonk.slice(1)) like(track)
-      expect(await service.get('normal')).toEqual(mixed)
+      expect(await service.get('normal')).toEqual(personal)
       const result = await service.get('refresh')
       expect(result.mode).toBe('personal')
       expect(result.source).toBeNull()
-      expect(result.tracks[0]?.artist).not.toBe('Seed')
+      expect(result.tracks[0]?.artist).toBe('Seed')
       expect(result.tracks.filter(track => track.title.startsWith('Slide'))).toHaveLength(1)
       expect(result.tracks.some(track => ['25', '26'].includes(track.trackId))).toBe(false)
       expect(result.tracks.some(track => chart.some(hit => hit.trackId === track.trackId))).toBe(false)
@@ -89,13 +98,14 @@ describe('recommendations', () => {
       first.like(song(32, 'Deep seed', 'Seed Five', 'deep house', 'hypnotic'))
       const result = await first.service.get('normal')
       expect(result.mode).toBe('personal')
-      expect(result.tracks.slice(0, 3).map(track => track.metadata.genre)).toEqual(expect.arrayContaining(['indie rock', 'deep house']))
+      expect(result.tracks.map(track => track.metadata.genre)).toEqual(expect.arrayContaining(['indie rock', 'deep house']))
       expect(result.tracks.some(track => track.trackId === '25')).toBe(false)
       const slide = result.tracks.find(track => track.trackId === '21' || track.trackId === '27')!
       first.library.retainCatalogTracks([slide], { kind: 'played', track: slide })
       expect(await first.service.get('cached')).toEqual(result)
       const reranked = await first.service.get('refresh')
-      expect(reranked.tracks.at(0)?.trackId).not.toBe(slide.trackId)
+      expect(reranked.tracks.findIndex(track => track.trackId === slide.trackId))
+        .toBeGreaterThan(result.tracks.findIndex(track => track.trackId === slide.trackId))
       first.service.hide(slide)
       first.like(reranked.tracks.find(track => track.title !== slide.title)!)
       const expected = await first.service.get('cached')
@@ -116,16 +126,16 @@ describe('recommendations', () => {
     try {
       const first = harness(db)
       const initial = await first.service.get('normal')
-      const hit = first.cache.read('popular')!
+      const hit = first.cache.read('popular-apple')!
       const displayed = first.cache.read('displayed')!
-      first.cache.write('popular', hit.value, Date.now() - 86_401_000)
+      first.cache.write('popular-apple', hit.value, Date.now() - 86_401_000)
       first.cache.write('displayed', displayed.value, Date.now() - 86_401_000)
       const restarted = harness(db)
-      restarted.radio.mockResolvedValue(null)
+      restarted.apple.mockResolvedValue(null)
       expect(await restarted.service.get('cached')).toEqual(initial)
-      expect(restarted.radio).not.toHaveBeenCalled()
+      expect(restarted.apple).not.toHaveBeenCalled()
       expect(await restarted.service.get('normal')).toMatchObject({ stale: true, source: { countries: ['KZ', 'RU'] } })
-      expect(restarted.radio).toHaveBeenCalledWith(true, expect.any(AbortSignal))
+      expect(restarted.apple).toHaveBeenCalledWith(expect.any(AbortSignal))
       const recovered = harness(db)
       expect(await recovered.service.get('normal')).toMatchObject({ stale: false, mode: 'popular' })
     } finally { db.close() }
@@ -157,15 +167,70 @@ describe('recommendations', () => {
     } finally { vi.useRealTimers(); db.close() }
   })
 
-  it('labels a global fallback and leaves an established profile empty when nothing sounds similar', async () => {
+  it('uses no global fallback and leaves an established profile empty when nothing sounds similar', async () => {
     const db = openDatabase(':memory:')
     try {
-      const { service, radio, like, search, selection } = harness(db)
-      radio.mockImplementation(async isRegional => isRegional ? null : { ...selection, source: { ...selection.source, countries: [] } })
-      expect(await service.get('normal')).toMatchObject({ source: { provider: 'tuneping', countries: [] }, mode: 'popular' })
+      const { service, apple, radio, like, search } = harness(db)
+      apple.mockResolvedValue(null)
+      expect(await service.get('normal')).toMatchObject({ source: null, tracks: [], mode: 'popular' })
+      expect(radio).not.toHaveBeenCalled()
       for (const track of phonk) like(track)
       search.mockResolvedValue({ tracks: chart, next: [], failed: [] })
       expect(await service.get('refresh')).toMatchObject({ source: null, mode: 'personal', tracks: [] })
+    } finally { db.close() }
+  })
+
+  it('skips wrong versions before probing and replaces a blocked recording with the next chart entry', async () => {
+    const db = openDatabase(':memory:')
+    try {
+      const { service, search, chartPlayable } = harness(db)
+      const first = chart[0]!, next = chart[1]!
+      search.mockResolvedValue({ tracks: [
+        { ...first, trackId: '51', durationMs: 30_000 },
+        { ...first, trackId: '52', title: first.title + ' (Remix)' },
+        { ...first, trackId: '53', artist: next.artist },
+        first, next,
+      ], next: [], failed: [] })
+      chartPlayable.mockImplementation(async track => track.trackId === first.trackId ? 'blocked' : 'playable')
+      expect((await service.get('refresh')).tracks.map(track => track.trackId)).toEqual([next.trackId])
+      expect(new Set(chartPlayable.mock.calls.map(([track]) => track.trackId))).toEqual(new Set([first.trackId, next.trackId]))
+    } finally { db.close() }
+  })
+
+  it('requires musical evidence before popularity or a familiar artist can affect the order', async () => {
+    const db = openDatabase(':memory:')
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+    try {
+      const { service, like, search } = harness(db)
+      like({ ...phonk[0]!, metadata: { ...phonk[0]!.metadata, language: 'ru' } })
+      const sameGenreOnly = { ...alternatives[0]!, metadata: { ...alternatives[0]!.metadata, tags: '',
+        playCount: Number.MAX_SAFE_INTEGER } }
+      const unfamiliarLanguage = { ...alternatives[2]!, metadata: { ...alternatives[2]!.metadata, language: 'ja' } }
+      const strongMatch = { ...alternatives[1]!, metadata: { ...alternatives[1]!.metadata, language: 'ja',
+        genre: 'phonk', playCount: 0, likeCount: 0 } }
+      search.mockResolvedValue({ tracks: [sameGenreOnly, unfamiliarLanguage, strongMatch], next: [], failed: [] })
+      expect((await service.get('refresh')).tracks).toEqual([strongMatch])
+      expect(debug).toHaveBeenCalledWith('[recommendations]', expect.objectContaining({
+        similarity: expect.any(Number), finalScore: expect.any(Number), popularity: expect.objectContaining({ plays: 0, likes: 0 }),
+      }))
+    } finally { debug.mockRestore(); db.close() }
+  })
+
+  it('keeps unspecified language and popularity unknown', () => {
+    const track = { ...phonk[0]!, artist: 'Почему ты меня не любишь' }
+    expect(trackLanguage(track)).toBeNull()
+    expect(trackPopularity(track, null)).toMatchObject({ plays: null, likes: null, likeRate: null, measured: null })
+  })
+
+  it('can select a third track by the same artist and leaves later repetitions unfilled', async () => {
+    const db = openDatabase(':memory:')
+    try {
+      const { service, like, search } = harness(db)
+      like(phonk[0]!)
+      const tracks = [0, 1, 2, 4].map(index => ({ ...alternatives[index]!, artist: phonk[0]!.artist,
+        metadata: { ...alternatives[index]!.metadata, genre: 'phonk', tags: 'dark cowbell 808' } }))
+      search.mockResolvedValue({ tracks, next: [], failed: [] })
+      expect((await service.get('refresh')).tracks).toEqual(tracks.slice(0, 3))
     } finally { db.close() }
   })
 
@@ -186,16 +251,18 @@ describe('recommendations', () => {
     } finally { db.close() }
   })
 
-  it('remembers failed widget versions for the next refresh without removing them from the displayed selection', async () => {
+  it('skips failed widget versions from the chart on the next read without searching again', async () => {
     const db = openDatabase(':memory:')
     try {
-      const { service, cache } = harness(db)
+      const { service, cache, search } = harness(db)
       const track = (await service.get('normal')).tracks[0]!
       const available = soundCloudAvailability(cache, async () => Response.json({ type: 'rich' }))
       expect(await available(track, new AbortController().signal)).toBe(true)
       service.reportPlaybackFailure(track)
       expect(await available(track)).toBe(false)
-      expect((await service.get('cached')).tracks).toContainEqual(track)
+      search.mockClear()
+      expect((await service.get('cached')).tracks).not.toContainEqual(track)
+      expect(search).not.toHaveBeenCalled()
       cache.write('check:playback:' + trackKey(track), true, Date.now() - 30 * 60_000 - 1)
       expect(await available(track)).toBe(true)
     } finally { db.close() }

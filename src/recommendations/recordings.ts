@@ -45,3 +45,16 @@ export function matchesRecording(track: Track, title: string, artist: string): n
   if (parts.length === 2 && titleKey(parts[1]!) === exact && matchesCredit(parts[0]!)) return 2
   return 0
 }
+
+export function matchesChartRecording(track: Track, title: string, artist: string, durationMs: number) {
+  if (track.durationMs === null || Math.abs(track.durationMs - durationMs) > Math.min(8000, durationMs * 0.05)) return false
+  const expected = new Set(artists(artist))
+  const { credit, parts } = trackCredit(track)
+  const sameCredit = (value: string) => {
+    const actual = new Set(artists(value))
+    return expected.size > 0 && actual.size === expected.size && [...actual].every(name => expected.has(name))
+  }
+  const exact = titleKey(title)
+  return !!exact && (titleKey(track.title) === exact && sameCredit(credit) ||
+    parts.length === 2 && titleKey(parts[1]!) === exact && sameCredit(parts[0]!))
+}

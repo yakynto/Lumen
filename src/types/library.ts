@@ -39,6 +39,7 @@ export interface ImportFolder { id: number; name: string; missing: boolean }
 
 export type LibraryAction =
   | { kind: 'favorite'; track: TrackKey; value: boolean }
+  | { kind: 'removeFavorites'; tracks: TrackKey[] }
   | { kind: 'favoritePlaylist'; id: number }
   | { kind: 'createPlaylist'; name: string }
   | { kind: 'editPlaylist'; id: number; name: string; description: string }
@@ -51,6 +52,7 @@ export type LibraryAction =
   | { kind: 'clearHistory' }
   | { kind: 'historyEnabled'; value: boolean }
   | { kind: 'playlistTrack'; id: number; track: TrackKey; value: boolean }
+  | { kind: 'addTracksToPlaylists'; playlistIds: number[]; tracks: TrackKey[]; newPlaylistName?: string }
   | { kind: 'removeLocal'; track: TrackKey }
   | { kind: 'removeSoundCloud'; track: TrackKey }
   | { kind: 'played'; track: TrackKey }
