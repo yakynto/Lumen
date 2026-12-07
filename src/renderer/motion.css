@@ -1,0 +1,197 @@
+/* The controller owns timings; selectors below own which properties can move. */
+@keyframes motion-in { from { opacity: var(--motion-start-opacity, .66); } }
+@keyframes artwork-in { from { opacity: 0; } }
+@keyframes wallpaper-out { to { opacity: 0; } }
+
+:root[data-motion-controls] .speed-stepper output {
+  animation: motion-in var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-controls]:not([data-motion-soft]) .speed-rail > i {
+  transition: transform var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-controls]:not([data-motion-soft]) .speed-rail > span {
+  transition: left var(--motion-control) var(--motion-easing), scale var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-controls]:not([data-motion-soft]) .speed-slider:has(input:hover) .speed-rail > span {
+  scale: calc(1 + .10 * var(--motion-strength));
+}
+:root[data-motion-controls]:not([data-motion-soft]) .speed-slider:has(input:active) .speed-rail > span {
+  scale: calc(1 + .18 * var(--motion-strength));
+}
+:root[data-motion-controls][data-motion-mode='ultra']:not([data-motion-soft]) .speed-rail > span {
+  transition-timing-function: cubic-bezier(.25, .75, .35, 1.08), var(--motion-easing);
+}
+:root[data-motion-controls]:not([data-motion-soft]) .speed-slider:has(input:active) .speed-rail > i {
+  transition: none;
+}
+:root[data-motion-controls]:not([data-motion-soft]) .speed-slider:has(input:active) .speed-rail > span {
+  transition-property: scale;
+}
+
+:root[data-motion-pages] .page-stage { animation: motion-in var(--motion-page) var(--motion-easing) backwards; }
+:root[data-motion-settings] :is(.settings-content > .settings-group:not([hidden]), .zap-section) {
+  animation: motion-in var(--motion-overlay) var(--motion-easing) backwards;
+}
+:root[data-motion-cards] :is(.track-card-item, .playlist-card-item)[data-motion-entered],
+:root[data-motion-search] .search-track-row[data-motion-entered],
+:root[data-motion-statistics] :is(.statistics-chart, .statistics-number)[data-motion-entered] {
+  --motion-start-opacity: .8;
+  animation: motion-in var(--motion-item) var(--motion-easing) backwards;
+}
+:root[data-motion-track] .motion-track-copy { animation: motion-in var(--motion-cover) var(--motion-easing) backwards; }
+:root[data-motion-track] .cover-layer[data-ready='true'] { animation: artwork-in var(--motion-cover) var(--motion-easing) backwards; }
+:root:not([data-motion-track]) .cover-rear { display: none; }
+:root[data-motion-glow] .artwork-light { transition: --artwork-tint var(--motion-palette) var(--motion-easing); }
+:root[data-motion-glow] .full-ambient-light { transition: --ambient-tint var(--motion-palette) var(--motion-easing); }
+
+:root:not([data-motion-controls], [data-theme-changing]) :is(button, input, select, .track-row, .search-track-row),
+:root:is(:not([data-motion-controls]), [data-motion-reduced]) :is(.settings-row input[type='checkbox'], .zap-section input[role='switch'])::before,
+:root:is(:not([data-motion-controls]), [data-motion-reduced]) .settings-row input[type='checkbox']::after {
+  transition: none;
+}
+:root[data-motion-favorites] button[aria-pressed] svg.lucide-heart {
+  fill: transparent;
+  transition: fill var(--motion-control) var(--motion-easing), stroke var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-favorites] button[aria-pressed='true'] svg.lucide-heart { fill: currentColor; }
+:root[data-motion-controls] :is(.track-card-item, .search-track-covers .search-track-row) > .track-menu-anchor > button {
+  transition: opacity var(--motion-control) var(--motion-easing);
+}
+
+:root[data-motion-cards]:not([data-motion-soft]) .playlist-grid .vinyl-disc { transition: translate var(--motion-overlay) var(--motion-easing); }
+:root[data-motion-cards]:not([data-motion-soft]) .playlist-grid .playlist-card:is(:hover, :focus-visible) .vinyl-disc {
+  translate: calc(5px * var(--motion-strength)) 0;
+}
+
+/* Both edges of the main grid and the panel contents read the same progress. */
+@property --left-panel-open { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --right-panel-open { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --drawer-panel-open { syntax: '<number>'; inherits: true; initial-value: 0; }
+:root[data-motion-panels]:not([data-motion-hidden]) .workspace {
+  transition-property: --left-panel-open, --right-panel-open;
+  transition-duration: var(--motion-panel);
+  transition-timing-function: var(--motion-panel-easing);
+}
+@container shell (max-width: 1090px) {
+  :root[data-motion-panels]:not([data-motion-hidden]) .workspace {
+    transition-property: --left-panel-open, --drawer-panel-open;
+  }
+}
+
+.full-player-closing { opacity: 0; pointer-events: none; }
+:root[data-motion-fullscreen]:not([data-motion-hidden]) .full-player { transition: opacity var(--motion-fullscreen) var(--motion-easing); }
+@starting-style {
+  :root[data-motion-fullscreen] .full-player:not(.full-player-closing) { opacity: 0; }
+}
+:root[data-motion-panels] #full-queue:not([hidden]) { animation: motion-in var(--motion-overlay) var(--motion-easing) backwards; }
+
+.track-menu[data-open='false'] { opacity: 0; pointer-events: none; }
+:root[data-motion-overlays] .track-menu[data-open] {
+  transition: opacity var(--motion-overlay) var(--motion-easing);
+}
+:root[data-motion-overlays] :is(dialog, .track-menu[popover], .speed-popover) {
+  opacity: 0;
+  transition: opacity var(--motion-overlay) var(--motion-easing),
+    display var(--motion-overlay) allow-discrete, overlay var(--motion-overlay) allow-discrete;
+}
+:root[data-motion-overlays] :is(dialog[open], .track-menu:popover-open, .speed-popover:popover-open) { opacity: 1; }
+:root[data-motion-overlays] dialog:not([open]) { pointer-events: none; }
+:root[data-motion-overlays] dialog:not([open])::backdrop { pointer-events: none; }
+:root[data-motion-overlays] dialog::backdrop {
+  opacity: 0;
+  transition: opacity var(--motion-overlay) var(--motion-easing),
+    display var(--motion-overlay) allow-discrete, overlay var(--motion-overlay) allow-discrete;
+}
+:root[data-motion-overlays] dialog[open]::backdrop { opacity: 1; }
+@starting-style {
+  :root[data-motion-overlays] .track-menu[data-open='true'],
+  :root[data-motion-overlays] :is(dialog[open], .track-menu:popover-open, .speed-popover:popover-open),
+  :root[data-motion-overlays] dialog[open]::backdrop { opacity: 0; }
+}
+
+@supports (appearance: base-select) {
+  select.select, select.select::picker(select) { appearance: base-select; }
+  select.select::picker(select) {
+    padding: 4px; background: var(--menu); color: var(--text); border: 1px solid var(--edge);
+    border-radius: var(--radius); box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow-color) 25%, transparent);
+  }
+  select.select option { padding: 5px 8px; border-radius: 5px; }
+  select.select option:is(:hover, :focus-visible) { background: var(--hover); }
+  select.select option:checked { color: var(--active); }
+  select.select::picker-icon { color: var(--muted); }
+  :root[data-motion-overlays] select.select::picker(select) {
+    opacity: 0;
+    transition: opacity var(--motion-overlay) var(--motion-easing),
+      display var(--motion-overlay) allow-discrete, overlay var(--motion-overlay) allow-discrete;
+  }
+  :root[data-motion-overlays] select.select:open::picker(select) { opacity: 1; }
+  @starting-style { :root[data-motion-overlays] select.select:open::picker(select) { opacity: 0; } }
+}
+
+.settings-workspace .settings-index > button { position: relative; }
+.settings-index button .settings-active-marker {
+  position: absolute; inset-inline-start: 1px; inset-block: 8px; width: 2px; height: auto;
+  background: var(--accent); border-radius: 2px; clip-path: none; pointer-events: none; opacity: 0;
+}
+.settings-index button[aria-current] .settings-active-marker { opacity: 1; }
+:root[data-motion-settings] .settings-index button .settings-active-marker {
+  transition: opacity var(--motion-control) var(--motion-easing);
+}
+
+:root[data-motion-themes][data-theme-changing],
+:root[data-motion-themes][data-theme-changing] :where(.titlebar, .sidebar, .track-panel, .panel-heading,
+  .player-bar, .settings-group, .settings-provider, .theme-card, .full-preview-player, .button, .icon-button, .nav-item,
+  .track-row, .search-track-row, .search-track-list, .app-notice, .cover, .select, .search-box) {
+  transition: background-color var(--motion-palette) var(--motion-easing), color var(--motion-palette) var(--motion-easing),
+    border-color var(--motion-palette) var(--motion-easing);
+}
+:root[data-motion-themes][data-theme-changing] .full-player {
+  transition: background-color var(--motion-palette) var(--motion-easing), color var(--motion-palette) var(--motion-easing);
+}
+:root[data-motion-themes][data-theme-changing][data-motion-fullscreen] .full-player {
+  transition: background-color var(--motion-palette) var(--motion-easing), color var(--motion-palette) var(--motion-easing),
+    opacity var(--motion-fullscreen) var(--motion-easing);
+}
+:root[data-motion-themes] #lumen-wallpaper[data-motion-wallpaper-in] {
+  animation: artwork-in var(--motion-palette) var(--motion-easing);
+}
+:root[data-motion-themes] .theme-wallpaper-out {
+  animation: wallpaper-out var(--motion-palette) var(--motion-easing) forwards;
+}
+:root:not([data-motion-themes]) .theme-wallpaper-out { display: none; }
+
+:root:not([data-motion-wave]) .wave-visual i,
+:root[data-motion-soft] .wave-visual i { animation: none; }
+:root:not([data-motion-loading]) :is(.search-track-skeleton i, .playlist-import-status svg) { animation: none; }
+:root[data-motion-loading]:not([data-motion-soft], [data-motion-hidden]) :is(.search-track-skeleton, .playlist-import-status)[data-motion-visible] :is(i, svg) {
+  animation-play-state: running;
+}
+:root[data-motion-hidden] .wave-visual i { animation-play-state: paused !important; }
+
+.motion-settings > .button {
+  margin-block-start: 10px; max-width: 100%; padding-block: 4px; white-space: normal; text-align: start;
+  overflow-wrap: anywhere;
+}
+.motion-settings > .button svg { flex: none; }
+.motion-mode-picker { min-width: 0; margin-block: 14px; }
+.motion-mode-picker legend { font-weight: 650; margin-bottom: 8px; }
+.motion-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.motion-mode { position: relative; display: grid; min-width: 0; cursor: pointer; }
+.motion-mode > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.motion-mode-card {
+  display: grid; align-content: start; gap: 4px; min-height: 100px; padding: clamp(8px, 2cqw, 14px);
+  border: 1px solid var(--edge); border-radius: 10px; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--card), transparent var(--theme-panel-transparency, 0%));
+}
+:root[data-motion-controls] .motion-mode-card {
+  transition: background-color var(--motion-control) var(--motion-easing), border-color var(--motion-control) var(--motion-easing);
+}
+.motion-mode:hover .motion-mode-card { background: color-mix(in srgb, var(--hover), transparent var(--theme-panel-transparency, 0%)); }
+.motion-mode > input:checked + .motion-mode-card { border-color: var(--accent); }
+.motion-mode > input:focus-visible + .motion-mode-card { outline: 2px solid var(--accent); outline-offset: 2px; }
+.motion-mode-icons { display: flex; justify-content: space-between; gap: 3px; margin-bottom: 5px; color: var(--active); }
+.motion-mode-selected { display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--edge); border-radius: 50%; }
+.motion-mode-selected svg { visibility: hidden; }
+.motion-mode > input:checked + .motion-mode-card .motion-mode-selected { border-color: var(--accent); }
+.motion-mode > input:checked + .motion-mode-card .motion-mode-selected svg { visibility: visible; }
+.motion-mode-card small { color: var(--muted); }

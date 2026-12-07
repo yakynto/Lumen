@@ -10,7 +10,7 @@ import { trackKey } from '../types/track'
 import { SearchTrackList } from './SearchTrackList'
 import type { TrackActions } from './TrackList'
 import { Empty, IconButton } from './ui'
-import { motionAllowed } from './ArtworkAtmosphere'
+import { motion } from '../renderer/MotionController'
 
 function chartDescription(source: ChartSource) {
   if (source.provider === 'listenbrainz') return t('Мировые прослушивания участников ListenBrainz')
@@ -32,7 +32,7 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
     const known = saved.get(trackKey(track))
     return known ? { ...known, artist: track.artist ?? known.artist, artwork: track.artwork ?? known.artwork } :
       { ...track, searchOnly: track.providerId === 'soundcloud',
-      favorite: false, missing: track.providerId === 'local', addedOrder: null, lastPlayed: null }
+      favorite: false, likedAt: null, likeOrder: null, missing: track.providerId === 'local', addedOrder: null, lastPlayed: null }
   })
   const playable = tracks.filter(canPlay)
   const source = result?.source
@@ -74,7 +74,7 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
     const stride = second.getBoundingClientRect().left - first.getBoundingClientRect().left
     if (stride <= 0) return
     const index = Math.round(element.scrollLeft / stride) + direction
-    element.scrollTo({ left: index * stride, behavior: motionAllowed() ? 'smooth' : 'instant' })
+    element.scrollTo({ left: index * stride, behavior: motion.allowsSmoothScroll() ? 'smooth' : 'instant' })
   }
 
   function play(shuffle: boolean) {

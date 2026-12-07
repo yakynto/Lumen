@@ -116,7 +116,7 @@ app.once('browser-window-created', (_event, window) => {
       await button('Очистить журнал')
       await ready()
       assert.equal((await snapshot()).events.length, 0)
-      await button('Основные')
+      await read("Array.from(document.querySelectorAll('.zap-nav button')).find(button => button.textContent.trim() === 'Основные').click()")
       await wait("document.querySelector('.zap-overview')")
       if (process.env.LUMEN_TEST_SCREENSHOT) {
         await delay(250)

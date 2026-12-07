@@ -13,6 +13,33 @@ const b = track('second', '1')
 const c = track('first', '2')
 const d = track('second', '2')
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+
+it('updates the live speed without reloading and reapplies it after an unsupported provider', async () => {
+  const engine = new PlaybackEngine()
+  const setSpeed = vi.fn()
+  const load = vi.fn(async () => {})
+  const inert = { play: load, resume: async () => {}, pause: async () => {}, dispose: async () => {} }
+  let emit!: (event: PlaybackEvent) => void
+  engine.register('first', listener => { emit = listener; return { ...inert, setSpeed } }, true)
+  engine.register('second', () => inert)
+  expect(engine.supportsSpeed(a.providerId)).toBe(true)
+  expect(engine.supportsSpeed(b.providerId)).toBe(false)
+  engine.configureSpeed(0.85, true)
+  await engine.play(a, [a, b, c])
+  emit({ type: 'time', position: 2400, duration: 10_000 })
+  expect(setSpeed).toHaveBeenLastCalledWith(0.85, true)
+  engine.configureSpeed(1.75, false)
+  expect(setSpeed).toHaveBeenLastCalledWith(1.75, false)
+  expect(engine.state()).toMatchObject({ position: 2400, phase: 'Playing', playbackRate: 1.75 })
+  expect(load).toHaveBeenCalledTimes(1)
+  await engine.step(1)
+  expect(setSpeed).toHaveBeenCalledTimes(2)
+  expect(engine.state().playbackRate).toBe(1)
+  await engine.step(1)
+  expect(setSpeed).toHaveBeenCalledTimes(3)
+  expect(setSpeed).toHaveBeenLastCalledWith(1.75, false)
+  expect(engine.state().playbackRate).toBe(1.75)
+})
 function deferred() {
   let resolve!: () => void
   const promise = new Promise<void>(done => { resolve = done })

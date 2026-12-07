@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { migrate, migrations, openDatabase } from '../src/database/database'
 import { TrackLibrary } from '../src/library/TrackLibrary'
 import { parseLibraryAction, positiveId } from '../src/main/libraryRequests'
@@ -16,6 +16,57 @@ const nextProvider: Track = { ...local, providerId: 'other', title: 'Друго�
 const key = ({ providerId, trackId }: Track) => ({ providerId, trackId })
 
 describe('SQLite collections', () => {
+  it('removes selected or all local tracks and preserves online tracks and playlists', () => {
+    using db = openDatabase(':memory:')
+    const library = new TrackLibrary(db)
+    const first = { ...local, trackId: 'a'.repeat(64) }
+    const second = { ...local, trackId: 'b'.repeat(64) }
+    for (const track of [first, second, cloud]) library.save(track)
+    const id = library.apply({ kind: 'createPlaylist', name: 'Mixed' })!
+    for (const track of [first, second, cloud]) library.apply({ kind: 'playlistTrack', id, track, value: true })
+    expect(() => parseLibraryAction({ kind: 'removeLocalTracks', tracks: [first, cloud] })).toThrow()
+    const remove = parseLibraryAction({ kind: 'removeLocalTracks', tracks: [first, first] })
+    expect(library.apply(remove)).toBe(1)
+    expect(library.snapshot().playlists[0]?.tracks).toEqual([key(second), key(cloud)])
+    const all = parseLibraryAction({ kind: 'removeAllLocalTracks' })
+    expect(library.apply(all)).toBe(1)
+    expect(library.apply(all)).toBe(0)
+    expect(library.snapshot().tracks.map(key)).toEqual([key(cloud)])
+    expect(library.snapshot().playlists[0]?.tracks).toEqual([key(cloud)])
+  })
+
+  it('keeps old likes undated and records only new likes, including same-millisecond changes', () => {
+    const db = new DatabaseSync(':memory:')
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    try {
+      migrate(db, migrations.slice(0, -1))
+      const library = new TrackLibrary(db)
+      const other = { ...local, trackId: 'batch' }
+      for (const track of [local, cloud, other, nextProvider]) library.save(track)
+      db.prepare('UPDATE tracks SET favorite=1 WHERE provider_id=? AND track_id=?').run(local.providerId, local.trackId)
+      migrate(db)
+      const saved = (track: Track) => library.tracks().find(item => item.providerId === track.providerId && item.trackId === track.trackId)
+      expect(saved(local)).toMatchObject({ favorite: true, likedAt: null, likeOrder: null })
+      library.apply({ kind: 'favorite', track: local, value: true })
+      expect(saved(local)?.likedAt).toBeNull()
+      library.apply({ kind: 'favorite', track: nextProvider, value: true })
+      const playlistId = library.apply({ kind: 'createPlaylist', name: 'Batch' })!
+      for (const track of [local, cloud, other]) library.apply({ kind: 'playlistTrack', id: playlistId, track, value: true })
+      expect(library.apply({ kind: 'favoritePlaylist', id: playlistId })).toBe(2)
+      expect(saved(cloud)).toMatchObject({ favorite: true, likedAt: 1000, likeOrder: 2 })
+      expect(saved(other)).toMatchObject({ favorite: true, likedAt: 1000, likeOrder: 2 })
+      expect(saved(nextProvider)).toMatchObject({ favorite: true, likedAt: 1000, likeOrder: 1 })
+      expect(saved(local)?.likedAt).toBeNull()
+      now.mockReturnValue(2000)
+      expect(library.apply({ kind: 'favoritePlaylist', id: playlistId })).toBe(0)
+      expect(saved(cloud)?.likedAt).toBe(1000)
+      library.apply({ kind: 'favorite', track: cloud, value: false })
+      expect(saved(cloud)).toMatchObject({ favorite: false, likedAt: null, likeOrder: null })
+      library.apply({ kind: 'favorite', track: cloud, value: true })
+      expect(saved(cloud)).toMatchObject({ favorite: true, likedAt: 2000, likeOrder: 3 })
+    } finally { now.mockRestore(); db.close() }
+  })
+
   it('favorites playlist members by provider and track ID, with rollback and idempotent retries', () => {
     const db = openDatabase(':memory:')
     try {

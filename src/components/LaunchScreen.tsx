@@ -1,12 +1,14 @@
 import { t } from '../renderer/language'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { ThemeSwitchButton } from './ThemeSwitchButton'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import {
-  AudioLines, Cloud, FolderClosed, Heart, History, House, ListMusic, PanelLeftClose, PanelLeftOpen,
+  AudioLines, ChartNoAxesColumn, Cloud, FolderClosed, Heart, House, ListMusic, PanelLeftClose, PanelLeftOpen,
   PanelRightOpen, Search, Settings, X,
 } from 'lucide-react'
 import { useLibrary } from '../store/useLibrary'
-import { canPlay, playback, useCurrentTrack } from '../store/usePlayback'
+import { canPlay, playback, startWave, useCurrentTrack, wavePlayback } from '../store/usePlayback'
+import { useWavePreferences } from '../store/useWavePreferences'
+import { WaveSettings } from './WaveSettings'
 import { usePreferences } from '../store/preferences'
 import { useRecommendations } from '../store/useRecommendations'
 import { Recommendations } from './Recommendations'
@@ -16,19 +18,21 @@ import {
   Home, LocalPage, PlaylistsPage, SoundCloudLibrary,
 } from './LibraryPages'
 import { SettingsPage } from './SettingsPage'
-import { FavoritesPage, ImportFolders, ListeningHistoryPage, MissingPlaylist, PlaylistPage } from './CollectionPages'
+import { StatisticsPage } from './StatisticsPage'
+import { PlaylistImportReportDialog } from './PlaylistImportReportDialog'
+import { FavoritesPage, ImportFolders, MissingPlaylist, PlaylistPage } from './CollectionPages'
 import { SearchPage } from './SearchPage'
 import { FullscreenPlayer, PlayerBar, TrackPanel } from './Player'
 import type { TrackActions } from './TrackList'
 import { IconButton } from './ui'
 import { shortcutOf, showShortcut } from '../types/settings'
-import { fullscreenMotionMs, motionAllowed } from './ArtworkAtmosphere'
+import { motion } from '../renderer/MotionController'
 
 const navigation = [
   [{ id: 'home', label: 'Главная', icon: House }, { id: 'search', label: 'Поиск', icon: Search }],
-  [{ id: 'local', label: 'Локальная музыка', icon: FolderClosed }, { id: 'soundcloud', label: 'SoundCloud', icon: Cloud },
-    { id: 'favorites', label: 'Любимые треки', icon: Heart }, { id: 'history', label: 'История', icon: History },
-    { id: 'playlists', label: 'Плейлисты', icon: ListMusic }],
+  [{ id: 'soundcloud', label: 'SoundCloud', icon: Cloud }, { id: 'local', label: 'Локальная музыка', icon: FolderClosed },
+    { id: 'favorites', label: 'Любимые треки', icon: Heart }, { id: 'playlists', label: 'Плейлисты', icon: ListMusic },
+    { id: 'statistics', label: 'Статистика', icon: ChartNoAxesColumn }],
 ] as const
 type Page = typeof navigation[number][number]['id'] | 'settings' | 'playlist' | 'recommendations'
 const sideMedia = '(max-width: 1090px)'
@@ -46,6 +50,9 @@ function useNarrow() {
 }
 
 export function LaunchScreen() {
+  const waveSettingsOpen = useWavePreferences(state => state.open)
+  const waveSettingsRevision = useWavePreferences(state => state.dialogRevision)
+  const [importReportId, setImportReportId] = useState<number | null>(null)
   const { status, library, busy, message, refresh, importBatch, handleDrop, update, progress, cancelling,
     cancelImport, relocate, retainSoundCloud } = useLibrary()
   const playingTrack = useCurrentTrack()
@@ -54,6 +61,7 @@ export function LaunchScreen() {
   const localEnabled = !disabledProviders.includes('local')
   const searchProviders = status?.providers.filter(provider => !disabledProviders.includes(provider.id))
   const [page, setPage] = useState<Page>('home')
+  const [openStatisticsHistory, setOpenStatisticsHistory] = useState(false)
   const [playlistId, setPlaylistId] = useState<number>()
   const [selection, setSelected] = useState<LibraryTrack | null>(null)
   const selected = selection && trackKey(selection)
@@ -62,14 +70,18 @@ export function LaunchScreen() {
   const [query, setQuery] = useState('')
   const [soundCloudQuery, setSoundCloudQuery] = useState('')
   const [fullscreen, setFullscreen] = useState(false)
-  const [fullscreenClosing, setFullscreenClosing] = useState(false)
-  const fullscreenRequest = useRef(false)
+  const [fullscreenMounted, mountFullscreen] = useState(false)
+  const fullscreenRequest = useRef({ active: false, pending: Promise.resolve() })
+  const fullscreenNode = useRef<HTMLElement>(null)
+  const shell = useRef<HTMLDivElement>(null)
+  const [shellBounds, setShellBounds] = useState<{ narrow: boolean; style: CSSProperties }>()
   const [drawer, setDrawer] = useState(false)
   const [queueDrawer, setQueueDrawer] = useState(false)
-  const [drawerClosing, setDrawerClosing] = useState(false)
-  const drawerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const narrow = useNarrow()
+  const viewportNarrow = useNarrow()
+  const narrow = shellBounds?.narrow ?? viewportNarrow
   const panelOpen = narrow ? drawer : panel
+  const rightPanel = useRef<HTMLDivElement>(null)
+  const rightPanelToggle = useRef<HTMLDivElement>(null)
   const main = useRef<HTMLElement>(null)
   const shortcutFocus = useRef(false)
   const playIntent = useRef(0)
@@ -80,17 +92,14 @@ export function LaunchScreen() {
   const playlist = playlists.find(item => item.id === playlistId)
   const onPlaylistPage = page === 'playlist' || page === 'playlists'
   function showPanel(value: boolean) {
-    if (!narrow) { setPanel(value); return }
-    clearTimeout(drawerTimer.current)
-    if (!value && drawer && motionAllowed()) {
-      setDrawerClosing(true)
-      drawerTimer.current = setTimeout(() => { setDrawer(false); setDrawerClosing(false) }, fullscreenMotionMs)
-      return
+    if (!value && rightPanel.current?.contains(document.activeElement)) {
+      rightPanelToggle.current?.querySelector('button')?.focus({ preventScroll: true })
     }
-    setDrawerClosing(false)
+    if (!narrow) { setPanel(value); return }
     setDrawer(value)
   }
   function go(next: Page) {
+    setOpenStatisticsHistory(false)
     setPage(next)
     if (narrow && drawer) showPanel(false)
   }
@@ -111,11 +120,13 @@ export function LaunchScreen() {
     play: (track, order = tracks) => {
       setSelected(null)
       const intent = ++playIntent.current
+      wavePlayback.stop()
+      const waveIntent = wavePlayback.intent
       const queue = order.filter(canPlay)
       const ids = [track, ...queue].filter(item => item.searchOnly).map(item => item.trackId)
       if (!ids.length) { void playback.play(track, queue); return }
       void retainSoundCloud([...new Set(ids)]).then(saved => {
-        if (saved && intent === playIntent.current) void playback.play(track, queue)
+        if (saved && intent === playIntent.current && waveIntent === wavePlayback.intent) void playback.play(track, queue)
       })
     },
     enqueue: (track, next) => {
@@ -141,32 +152,53 @@ export function LaunchScreen() {
     },
   }
   const fullscreenReturnFocus = useRef('enter-fullscreen')
-  async function setFull(active: boolean, returnFocus = 'enter-fullscreen') {
-    if (fullscreenRequest.current || active === fullscreen) return
-    fullscreenRequest.current = true
-    try {
-      if (!active && document.documentElement.dataset.animations !== 'false') {
-        const player = document.querySelector<HTMLElement>('.full-player')
-        player?.style.setProperty('--fullscreen-exit-opacity', getComputedStyle(player).opacity)
-        flushSync(() => setFullscreenClosing(true))
-        const exit = player?.getAnimations().find(animation =>
-          animation instanceof CSSAnimation && animation.animationName === 'fullscreen-exit')
-        await exit?.finished.catch(() => {})
-      }
+  function setFull(active: boolean, returnFocus = 'enter-fullscreen') {
+    const request = fullscreenRequest.current
+    if (request.active === active) return
+    request.active = active
+    if (active) {
+      fullscreenReturnFocus.current = returnFocus
+      const element = shell.current
+      if (element && !shellBounds) setShellBounds({
+        narrow,
+        style: {
+          width: element.clientWidth, height: element.clientHeight,
+          '--player-height': getComputedStyle(element).getPropertyValue('--player-height'),
+        } as CSSProperties,
+      })
+    } else {
+      setFullscreen(false)
+    }
+    request.pending = request.pending.then(async () => {
+      if (request.active !== active) return
       await window.lumen.fullscreen(active)
+      if (request.active !== active) return
+      if (active) mountFullscreen(true)
+      else setShellBounds(undefined)
       setFullscreen(active)
-      if (active) fullscreenReturnFocus.current = returnFocus
-      else requestAnimationFrame(() => document.getElementById(fullscreenReturnFocus.current)?.focus())
-    } catch {
+    }).catch(() => {
+      if (request.active !== active) return
+      request.active = !active
+      if (!active) mountFullscreen(true)
+      else setShellBounds(undefined)
+      setFullscreen(!active)
       useLibrary.setState({ message: t("Не удалось изменить режим окна.") })
-    } finally { setFullscreenClosing(false); fullscreenRequest.current = false }
+    })
   }
+  useLayoutEffect(() => {
+    if (fullscreen || !fullscreenMounted) return
+    document.getElementById(fullscreenReturnFocus.current)?.focus({ preventScroll: true })
+    const exit = motion.finishOpacity(fullscreenNode.current, 'fullscreen')
+    if (!exit) { mountFullscreen(false); return }
+    let active = true
+    void exit.then(() => { if (active) mountFullscreen(false) })
+    return () => { active = false }
+  }, [fullscreen, fullscreenMounted])
 
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => {
     if (libraryReady && page === 'home') void useRecommendations.getState().load()
   }, [libraryReady, page])
-  useEffect(() => () => clearTimeout(drawerTimer.current), [])
   useEffect(() => {
     const check = () => { void refresh() }
     window.addEventListener('focus', check)
@@ -188,7 +220,8 @@ export function LaunchScreen() {
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
-      if (event.key === 'Escape' && fullscreen) void setFull(false)
+      if (event.key === 'Escape' && document.querySelector('.wave-settings:modal, .theme-editor-dialog:modal, .speed-popover:popover-open')) return
+      if (event.key === 'Escape' && fullscreenRequest.current.active) setFull(false)
       else if (event.key === 'Escape' && narrow && drawer) showPanel(false)
       else if (!fullscreen && hotkeys && shortcuts.search && shortcutOf(event) === shortcuts.search && !event.defaultPrevented &&
         !event.isComposing && !event.repeat && ((event.ctrlKey || event.altKey) || !(event.target instanceof HTMLElement &&
@@ -207,7 +240,8 @@ export function LaunchScreen() {
   switch (page) {
     case 'home':
       content = <Home library={library} actions={actions} busy={busy} ready={!!status} canImport={localEnabled} add={() => { void importBatch() }}
-        nav={{ local: () => go('local'), history: () => go('history'), favorites: () => go('favorites'),
+        startWave={() => { playIntent.current++; setSelected(null); startWave() }}
+        nav={{ local: () => go('local'), history: () => { go('statistics'); setOpenStatisticsHistory(true) }, favorites: () => go('favorites'),
           playlists: () => go('playlists'), playlist: openPlaylist, recommendations: () => go('recommendations') }} />
       break
     case 'recommendations':
@@ -227,7 +261,9 @@ export function LaunchScreen() {
         <SoundCloudLibrary disabled={disabledProviders.includes('soundcloud')} tracks={tracks} actions={actions} selected={selected} />
       </SearchPage>
       break
-    case 'history': content = <ListeningHistoryPage library={library} actions={actions} />; break
+    case 'statistics':
+      content = <StatisticsPage library={library} actions={actions} openHistory={openStatisticsHistory} />
+      break
     case 'favorites':
       content = <FavoritesPage tracks={tracks} actions={actions} selected={selected} />
       break
@@ -240,21 +276,26 @@ export function LaunchScreen() {
       </PlaylistsPage>
       break
     case 'settings':
-      content = <SettingsPage track={current} openFullscreen={() => { void setFull(true, 'open-fullscreen-preview') }} />
+      content = <SettingsPage track={current} removeTrack={actions.remove} openFullscreen={() => { void setFull(true, 'open-fullscreen-preview') }} />
       break
   }
-  return <><div className={'shell' + (collapsed ? ' collapsed' : '')} inert={fullscreen || undefined}
+  return <><div id="lumen-wallpaper" className="theme-wallpaper" aria-hidden="true"><span className="theme-wallpaper-image" /></div>
+  <div ref={shell} className={'shell' + (collapsed ? ' collapsed' : '')} inert={fullscreen || undefined}
+    style={shellBounds?.style}
     data-audio-drop={status && !busy && localEnabled && !fullscreen ? '' : undefined}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }}>
     <header className="titlebar">
       <div className="title-context">
-        <div className="brand"><span className="mark" aria-hidden="true" /><span>Lumen</span></div>
+        <div className="brand">
+          <ThemeSwitchButton />
+          <span>Lumen</span>
+        </div>
       </div>
       <button type="button" className="title-search" aria-label={t("Открыть поиск") + (hotkeys && shortcuts.search ? ' (' + showShortcut(shortcuts.search, '') + ')' : '')} onClick={() => {
         if (page === 'search') document.getElementById('global-search')?.focus()
         else { shortcutFocus.current = true; go('search') }
       }}><Search size={14} /><span>{t("Поиск")}</span>{hotkeys && shortcuts.search && <kbd>{showShortcut(shortcuts.search, '')}</kbd>}</button>
-      <div className="title-tools">
+      <div className="title-tools" ref={rightPanelToggle}>
         <IconButton icon={PanelRightOpen} label={panelOpen && (!narrow || !queueDrawer) ? t("Свернуть правую панель") : t("Открыть правую панель")}
           aria-expanded={panelOpen && (!narrow || !queueDrawer)} onClick={() => {
             setQueueDrawer(false)
@@ -262,7 +303,7 @@ export function LaunchScreen() {
           }} />
       </div>
     </header>
-    <div className={'workspace' + (panelOpen && !narrow ? ' with-panel' : '') + (drawerClosing ? ' drawer-closing' : '')}>
+    <div className="workspace" data-track-panel={panel} data-drawer-panel={drawer}>
       <aside className="sidebar" aria-label={t("Боковая панель")}>
         <div className="nav-scroll">
           <nav aria-label={t("Разделы Lumen")}>
@@ -288,32 +329,48 @@ export function LaunchScreen() {
       </aside>
       <main ref={main} className="main-view">
         <div className="page-content"><div className="page-stage" key={pageStage}>
-          {!status && message ? <div className="load-error">{message}
+          {!status && message ? <div className="load-error">{typeof message === 'string' ? message : message.text}
           <button type="button" className="button" onClick={() => { void refresh() }}>{t("Повторить")}</button></div> : content}</div></div>
       </main>
-      {panelOpen && <>
-        {narrow && <button type="button" className="drawer-shade" aria-label={t("Закрыть правую панель")} onClick={() => showPanel(false)} />}
+      <button type="button" className="drawer-shade" aria-label={t("Закрыть правую панель")}
+        inert={!narrow || !panelOpen} onClick={() => showPanel(false)} />
+      <div className="track-panel-slot" ref={rightPanel} inert={!panelOpen}>
         <TrackPanel track={current} source={source} onFavorite={favorite} glow={ambientEnabled} queueOnly={narrow && queueDrawer} start={actions.play}
           relocate={actions.relocate} close={() => showPanel(false)} />
-      </>}
+      </div>
       <div className="app-notice" role="status">
         {progress ? <div><AudioLines size={16} /><span>{cancelling ? t("Останавливаем импорт…") :
           t('Обработано: {processed} · добавлено: {imported}', { processed: progress.processed, imported: progress.imported })}</span>
           <button type="button" className="button" disabled={cancelling} onClick={() => { void cancelImport() }}>{t("Отменить")}</button>
-        </div> : status && message && <div><AudioLines size={16} />{message}
+        </div> : status && message && <div><AudioLines size={16} />
+          <span>{typeof message === 'string' ? message : message.text}</span>
+          {typeof message !== 'string' && <button type="button" className="button"
+            onClick={() => setImportReportId(message.skippedPlaylistId)}>{t('Посмотреть пропущенные')}</button>}
           <IconButton icon={X} label={t("Закрыть уведомление")} onClick={() => useLibrary.setState({ message: '' })} /></div>}
       </div>
     </div>
-    <PlayerBar selected={current} start={actions.play} onFavorite={favorite} queueOpen={panelOpen && (!narrow || queueDrawer)} toggleQueue={() => {
+    <PlayerBar selected={current} start={actions.play} onFavorite={favorite} fullscreen={fullscreen}
+      queueOpen={panelOpen && (!narrow || queueDrawer)} toggleQueue={() => {
       if (narrow) {
         setQueueDrawer(true)
         showPanel(!(panelOpen && queueDrawer))
         return
       }
       showPanel(!panelOpen)
-      if (!panelOpen) requestAnimationFrame(() => document.querySelector('.track-panel .queue')?.scrollIntoView({ block: 'nearest' }))
+      if (!panelOpen) {
+        const panel = rightPanel.current?.querySelector<HTMLElement>('.track-panel')
+        const queue = panel?.querySelector('.queue')
+        if (panel && queue) {
+          const viewport = panel.getBoundingClientRect()
+          const bounds = queue.getBoundingClientRect()
+          if (bounds.top < viewport.top) panel.scrollTop += bounds.top - viewport.top
+          else if (bounds.bottom > viewport.bottom) panel.scrollTop += Math.min(bounds.top - viewport.top, bounds.bottom - viewport.bottom)
+        }
+      }
     }} expand={() => { void setFull(true) }} />
   </div>
-  {fullscreen && <FullscreenPlayer track={current} glow={ambientEnabled} closing={fullscreenClosing} start={actions.play}
+  {importReportId !== null && <PlaylistImportReportDialog playlistId={importReportId} close={() => setImportReportId(null)} />}
+  {waveSettingsOpen && <WaveSettings key={waveSettingsRevision} />}
+  {fullscreenMounted && <FullscreenPlayer rootRef={fullscreenNode} track={current} glow={ambientEnabled} closing={!fullscreen} start={actions.play}
     close={() => { void setFull(false) }} />}</>
 }

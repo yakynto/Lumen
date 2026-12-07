@@ -1,7 +1,7 @@
 {
   "name": "lumen-desktop",
   "productName": "Lumen",
-  "version": "0.17.2",
+  "version": "0.17.4",
   "private": true,
   "type": "module",
   "description": "Музыкальная медиатека Lumen для Windows",
@@ -17,7 +17,7 @@
     "build": "node scripts/build-icon.mjs && pnpm typecheck && node scripts/build.mjs && vite build",
     "start": "electron .",
     "dev": "pnpm build && electron .",
-    "smoke": "pnpm build && node scripts/smoke.mjs && node scripts/smoke.mjs --soundcloud && node scripts/smoke.mjs --zapret",
+    "smoke": "pnpm build && node scripts/smoke.mjs && node scripts/smoke.mjs --soundcloud && node scripts/smoke.mjs --wave && node scripts/smoke.mjs --zapret",
     "smoke:soundcloud-live": "pnpm build && node scripts/smoke.mjs --soundcloud-live",
     "smoke:packaged": "node scripts/smoke-package.mjs",
     "dist:win": "pnpm build && electron-builder --win nsis --x64"

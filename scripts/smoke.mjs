@@ -11,12 +11,22 @@ const manifest = JSON.parse(await readFile(new URL('../package.json', import.met
 await writeFile(join(harness, 'package.json'), JSON.stringify({ name: manifest.name, version: manifest.version, main: 'main.mjs' }))
 const recommendations = process.argv.includes('--recommendations-live')
 const likesOnly = process.argv.includes('--soundcloud-likes')
-const soundCloud = process.argv.includes('--soundcloud') || process.argv.includes('--soundcloud-live') || recommendations || likesOnly
+const reportOnly = process.argv.includes('--soundcloud-playlist-report')
+const favoritesOnly = process.argv.includes('--favorites-view')
+const statistics = process.argv.includes('--statistics')
+const customThemes = process.argv.includes('--custom-themes')
+const motion = process.argv.includes('--motion')
+const wave = process.argv.includes('--wave')
+const soundCloud = process.argv.includes('--soundcloud') || process.argv.includes('--soundcloud-live') || recommendations || likesOnly || reportOnly || wave
 const zapret = process.argv.includes('--zapret') || process.argv.includes('--zapret-live')
-const test = zapret ? '../tests/zapret-electron.mjs' : soundCloud ? '../tests/soundcloud-electron.mjs' : '../tests/launch.mjs'
+const test = statistics ? '../tests/statistics-electron.mjs' : customThemes ? '../tests/custom-themes-electron.mjs'
+  : motion ? '../tests/motion-electron.mjs'
+  : zapret ? '../tests/zapret-electron.mjs' : soundCloud ? '../tests/soundcloud-electron.mjs' : '../tests/launch.mjs'
 await writeFile(join(harness, 'main.mjs'), 'import ' + JSON.stringify(new URL(test, import.meta.url).href))
 const live = process.argv.includes('--soundcloud-live') || process.argv.includes('--zapret-live') || recommendations
 const env = { ...process.env, LUMEN_TEST_PROFILE: profile, LUMEN_TEST_LIVE: live ? '1' : '0',
+  LUMEN_TEST_WAVE: wave ? '1' : '0',
+  LUMEN_TEST_PLAYLIST_REPORT: reportOnly ? '1' : '0',
   LUMEN_TEST_RECOMMENDATIONS: recommendations ? '1' : '0' }
 delete env.ELECTRON_RUN_AS_NODE
 async function launch(overrides, deadline) {
@@ -31,14 +41,20 @@ async function launch(overrides, deadline) {
 }
 try {
   if (!likesOnly) {
-    process.exitCode = await launch({ LUMEN_TEST_LIKES: '' }, zapret ? 115000 : recommendations ? 175000 : soundCloud ? 85000 : 35000)
+    process.exitCode = await launch({ LUMEN_TEST_LIKES: '', LUMEN_TEST_FAVORITES_VIEW: favoritesOnly ? 'check' : '' },
+      zapret ? 115000 : recommendations ? 175000 : soundCloud ? 85000 : 35000)
   }
   if (!process.exitCode && !soundCloud && !zapret) {
-    process.exitCode = await launch({ LUMEN_TEST_LOCAL_RESTART: '1' }, 15000)
+    process.exitCode = await launch(customThemes ? { LUMEN_TEST_CUSTOM_THEMES: 'restart' }
+      : statistics ? { LUMEN_TEST_STATISTICS: 'restart' } : motion ? { LUMEN_TEST_MOTION: 'restart' }
+        : favoritesOnly ? { LUMEN_TEST_FAVORITES_VIEW: 'restart' } : { LUMEN_TEST_LOCAL_RESTART: '1' }, 15000)
   }
-  if (!process.exitCode && soundCloud && !live) {
+  if (!process.exitCode && soundCloud && !live && !reportOnly && !wave) {
     process.exitCode = await launch({ LUMEN_TEST_LIKES: 'import' }, 35000)
     if (!process.exitCode) process.exitCode = await launch({ LUMEN_TEST_LIKES: 'restart' }, 30000)
+  }
+  if (!process.exitCode && wave && !live) {
+    process.exitCode = await launch({ LUMEN_TEST_WAVE_RESTART: '1' }, 15000)
   }
 } finally {
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

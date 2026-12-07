@@ -69,6 +69,14 @@ export class RecommendationService {
   constructor(private readonly cache: RecommendationCache, private readonly audio: AudioAnalysisService,
     private readonly charts: RegionalTrendingService, private readonly deps: Dependencies) {}
 
+  cachedTracks(): readonly Track[] {
+    const displayed = this.cache.read<RecommendationResult>(displayKey)?.value.tracks ?? []
+    const personal = this.cache.read<PersonalPool>('personal')?.value.tracks ?? []
+    const { ids, recordings } = this.exclusions([])
+    return [...new Map([...displayed, ...personal.map(item => item.track)].map(track => [trackKey(track), track])).values()]
+      .filter(track => !ids.has(trackKey(track)) && !recordings.has(recordingKey(track)))
+  }
+
   private inputs(): Inputs {
     const saved = this.deps.tracks(), providers = this.deps.providers().sort(), catalogs = this.deps.catalogs()
     const likes = saved.filter(track => track.favorite)

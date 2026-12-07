@@ -1,17 +1,22 @@
 import { createStore } from 'zustand/vanilla'
 import { trackKey, type Track } from '../types/track'
 import type { PlaybackAdapter, PlaybackEvent } from './PlaybackAdapter'
+import type { ListeningObserver } from './ListeningStatistics'
+import { waveQueueSize } from '../types/wave'
+import { defaultPlaybackRate, type PlaybackRate } from '../types/playbackSpeed'
 
 export type Phase = 'Idle' | 'Loading' | 'Playing' | 'Paused' | 'Buffering' | 'Ended' | 'Error'
 export type Repeat = 'off' | 'one' | 'all'
 export interface Entry<T> { id: number; rank: number; track: T }
 export interface PlayerState<T> {
+  mode: 'manual' | 'wave'
   queue: Entry<T>[]
   active: number | null
   phase: Phase
   position: number
   duration: number
   volume: number
+  playbackRate: PlaybackRate
   muted: boolean
   shuffle: boolean
   repeat: Repeat
@@ -25,9 +30,10 @@ export function currentTrack<T>(state: PlayerState<T>): T | undefined {
 export class PlaybackEngine<T extends Track = Track> {
   readonly store = createStore<PlayerState<T>>(() => ({
     queue: [], active: null, position: 0, duration: 0, phase: 'Idle',
-    volume: .7, muted: false, repeat: 'off', shuffle: false, error: '',
+    volume: .7, playbackRate: defaultPlaybackRate, muted: false, repeat: 'off', shuffle: false, error: '', mode: 'manual',
   }))
-  private readonly factories = new Map<string, (emit: (event: PlaybackEvent) => void) => PlaybackAdapter>()
+  private readonly factories = new Map<string, { create: (emit: (event: PlaybackEvent) => void) => PlaybackAdapter; speed: boolean }>()
+  private speed: { rate: PlaybackRate; preservePitch: boolean } = { rate: defaultPlaybackRate, preservePitch: true }
   private serial = 0
   private epoch = 0
   private adapter: PlaybackAdapter | undefined
@@ -36,13 +42,27 @@ export class PlaybackEngine<T extends Track = Track> {
   private readonly set = this.store.setState
   readonly state = this.store.getState
 
-  constructor(private readonly played: (track: T) => void = () => {}, private readonly random = Math.random) {}
+  constructor(private readonly played: (track: T) => void = () => {}, private readonly random = Math.random,
+    private readonly listening?: ListeningObserver) {}
 
-  register(id: string, factory: (emit: (event: PlaybackEvent) => void) => PlaybackAdapter): void {
+  register(id: string, create: (emit: (event: PlaybackEvent) => void) => PlaybackAdapter, speed = false): void {
     if (this.factories.has(id)) throw new Error('Duplicate playback provider')
-    this.factories.set(id, factory)
+    this.factories.set(id, { create, speed })
   }
   supports(id: string) { return this.factories.has(id) }
+  supportsSpeed(id: string) { return this.factories.get(id)?.speed === true }
+
+  configureSpeed(rate: PlaybackRate, preservePitch: boolean) {
+    this.speed = { rate, preservePitch }
+    if (this.adapter) this.applySpeed(this.adapter)
+  }
+
+  private applySpeed(adapter: PlaybackAdapter) {
+    // The adapter publishes a final progress sample at the old rate before changing it.
+    adapter.setSpeed?.(this.speed.rate, this.speed.preservePitch)
+    const rate = adapter.setSpeed ? this.speed.rate : defaultPlaybackRate
+    if (rate !== this.state().playbackRate) this.set({ playbackRate: rate })
+  }
 
   private entry(track: T): Entry<T> { return { id: ++this.serial, rank: this.serial, track } }
 
@@ -85,6 +105,7 @@ export class PlaybackEngine<T extends Track = Track> {
 
   private fail(epoch: number, error: unknown) {
     if (epoch !== this.epoch) return
+    this.listening?.finish('interrupted')
     this.set({ phase: 'Error', error: error instanceof Error ? error.message : 'Ошибка воспроизведения.' })
     if (this.adapter) void this.release().catch(() => {})
   }
@@ -94,43 +115,62 @@ export class PlaybackEngine<T extends Track = Track> {
     const state = this.state()
     if (event.type === 'time') {
       if (Number.isFinite(event.position) && Number.isFinite(event.duration)) {
-        this.set({ position: Math.max(0, event.position), duration: Math.max(0, event.duration) })
+        const position = Math.max(0, event.position), duration = Math.max(0, event.duration)
+        if (event.discontinuity) this.listening?.anchor()
+      else if (event.sample !== false && state.phase === 'Playing' && !this.seeking) this.listening?.progress(position, duration, state.playbackRate)
+        this.set({ position, duration })
       }
     } else if (event.type === 'error') this.fail(epoch, new Error(event.message))
-    else if (event.type === 'externalPlay') this.set({ phase: 'Playing' })
+    else if (event.type === 'externalPlay') this.phase('Playing')
     else if (isRunning(state.phase) || (state.phase === 'Paused' && event.type === 'ended')) {
       if (event.type === 'ended') {
+        this.listening?.finish('ended')
         this.set({ phase: 'Ended' })
-        if (state.repeat === 'one' && state.active !== null) void this.start(state.active)
+        if (state.mode === 'manual' && state.repeat === 'one' && state.active !== null) void this.start(state.active)
         else void this.step(1)
-      } else if (event.type === 'paused') this.set({ phase: 'Paused' })
-      else this.set({ phase: event.type === 'buffering' ? 'Buffering' : 'Playing' })
+      } else if (event.type === 'paused') this.phase('Paused')
+      else this.phase(event.type === 'buffering' ? 'Buffering' : 'Playing')
     }
   }
 
-  start = async (id: number, position = 0) => {
-    const entry = this.state().queue.find(item => item.id === id)
+  private phase(phase: Phase) {
+    const previous = this.state()
+    if (phase !== previous.phase) this.listening?.anchor(phase === 'Playing' ? previous.position : undefined)
+    this.set({ phase })
+  }
+
+  start = async (id: number, position = 0, skip = false) => {
+    const state = this.state()
+    const index = state.queue.findIndex(item => item.id === id)
+    const entry = state.queue[index]
     if (!entry) return
+    if (skip) this.listening?.finish('switched', true)
+    else this.listening?.finish('switched')
+    if (state.mode === 'wave') this.listening?.begin(entry.track, entry.track.durationMs ?? 0, true)
+    else this.listening?.begin(entry.track, entry.track.durationMs ?? 0)
     const stopped = this.release()
     const epoch = this.epoch
-    this.set({ active: id, phase: 'Loading', position, duration: entry.track.durationMs ?? 0, error: '' })
+    this.set({ active: id, phase: 'Loading', position, duration: entry.track.durationMs ?? 0, error: '', playbackRate: defaultPlaybackRate,
+      ...(state.mode === 'wave' && index > 2 ? { queue: state.queue.slice(index - 2) } : {}) })
     try {
       await stopped
       if (epoch !== this.epoch) return
       const factory = this.factories.get(entry.track.providerId)
       if (!factory) throw new Error('Источник воспроизведения недоступен.')
-      const adapter = factory(event => this.event(epoch, event))
+      const adapter = factory.create(event => this.event(epoch, event))
       this.adapter = adapter
+      this.applySpeed(adapter)
       await this.control(adapter => this.applyVolume(adapter))
       if (epoch !== this.epoch) return
       await adapter.play(entry.track, position)
       if (epoch !== this.epoch) return
-      if (this.state().phase === 'Loading') this.set({ phase: 'Playing' })
+      if (this.state().phase === 'Loading') this.phase('Playing')
       this.played(entry.track)
     } catch (error) { this.fail(epoch, error) }
   }
 
   play = (track: T, order?: T[]) => {
+    if (this.state().mode === 'wave') this.clear()
     let queue = order ? order.map(item => this.entry(item)) : this.state().queue.slice()
     let selected = queue.find(item => trackKey(item.track) === trackKey(track))
     if (!selected) { selected = this.entry(track); queue.push(selected) }
@@ -142,7 +182,7 @@ export class PlaybackEngine<T extends Track = Track> {
   pause = async () => {
     const state = this.state()
     if (!isRunning(state.phase)) return
-    this.set({ phase: 'Paused' })
+    this.phase('Paused')
     if (state.phase === 'Loading' || !this.adapter) {
       const stopped = this.release()
       const epoch = this.epoch
@@ -160,14 +200,14 @@ export class PlaybackEngine<T extends Track = Track> {
     if (!this.adapter || s.phase !== 'Paused') return this.start(id, s.phase === 'Paused' ? s.position : 0)
     const epoch = this.epoch
     const adapter = this.adapter
-    this.set({ phase: 'Loading' })
+    this.phase('Loading')
     try {
       await this.barrier
       if (epoch !== this.epoch) return
       // The preceding pause can report its final state while resume is queued.
-      if (this.state().phase === 'Paused') this.set({ phase: 'Loading' })
+      if (this.state().phase === 'Paused') this.phase('Loading')
       await adapter.resume()
-      if (epoch === this.epoch && this.state().phase === 'Loading') this.set({ phase: 'Playing' })
+      if (epoch === this.epoch && this.state().phase === 'Loading') this.phase('Playing')
     } catch (error) { this.fail(epoch, error) }
   }
   toggle = () => isRunning(this.state().phase) ? this.pause() : this.resume()
@@ -177,17 +217,21 @@ export class PlaybackEngine<T extends Track = Track> {
     const index = s.queue.findIndex(item => item.id === s.active)
     if (direction < 0 && s.position > 3000) return this.seek(0)
     let next = index + Math.sign(direction)
-    if (s.repeat === 'all' && s.queue.length) next = (next + s.queue.length) % s.queue.length
+    if (s.mode === 'manual' && s.repeat === 'all' && s.queue.length) next = (next + s.queue.length) % s.queue.length
     const entry = s.queue[next]
-    if (entry) await this.start(entry.id)
+    if (entry) await this.start(entry.id, 0, direction > 0 && s.mode === 'wave' && s.phase === 'Playing')
   }
 
+  private seeking: object | undefined
   seek = async (ms: number) => {
     const s = this.state()
     if (!Number.isFinite(ms) || !s.active || s.duration <= 0 || s.phase === 'Loading') return
     const position = Math.max(0, Math.min(ms, s.duration))
+    const request = this.seeking = {}
+    this.listening?.anchor()
     this.set({ position })
-    await this.control(adapter => adapter.seek?.(position))
+    try { await this.control(adapter => adapter.seek?.(position)) }
+    finally { if (this.seeking === request) this.seeking = undefined }
   }
 
   private async applyVolume(adapter: PlaybackAdapter) {
@@ -205,16 +249,19 @@ export class PlaybackEngine<T extends Track = Track> {
     void this.control(adapter => this.applyVolume(adapter))
   }
   toggleRepeat = () => {
+    if (this.state().mode === 'wave') return
     const repeat = this.state().repeat
     this.set({ repeat: repeat === 'off' ? 'one' : repeat === 'one' ? 'all' : 'off' })
   }
   toggleShuffle = () => {
-    const { queue, active, shuffle } = this.state()
+    const { queue, active, shuffle, mode } = this.state()
+    if (mode === 'wave') { this.set({ shuffle: !shuffle }); return }
     const split = queue.findIndex(item => item.id === active) + 1
     this.set({ shuffle: !shuffle, queue: shuffle ? [...queue].sort((a, b) => a.rank - b.rank)
       : [...queue.slice(0, split), ...this.shuffled(queue.slice(split))] })
   }
   enqueue = (track: T, next = false) => {
+    this.leaveWave()
     const { queue, active } = this.state()
     const at = next ? queue.findIndex(item => item.id === active) + 1 : queue.length
     const entry = this.entry(track)
@@ -230,16 +277,62 @@ export class PlaybackEngine<T extends Track = Track> {
     const to = queue.findIndex(e => e.id === target)
     if (from < 0 || to < 0 || from === to) return
     queue.splice(to, 0, queue.splice(from, 1)[0]!)
-    this.set({ queue: queue.map((item, rank) => ({ ...item, rank })) })
+    this.set({ mode: 'manual', queue: queue.map((item, rank) => ({ ...item, rank })) })
   }
   remove = (id: number) => {
     if (this.state().active === id) this.stop()
-    this.set({ queue: this.state().queue.filter(entry => entry.id !== id) })
+    this.set({ mode: 'manual', queue: this.state().queue.filter(entry => entry.id !== id) })
+  }
+  beginWave = () => { this.clear(); this.set({ mode: 'wave' }) }
+  leaveWave = () => { if (this.state().mode === 'wave') this.set({ mode: 'manual' }) }
+  appendWave(tracks: readonly T[]) {
+    const { mode, queue, active } = this.state()
+    if (mode !== 'wave') return
+    const index = queue.findIndex(entry => entry.id === active)
+    const remaining = waveQueueSize - (queue.length - index - 1)
+    const future = queue.slice(Math.max(0, index))
+    const seen = new Set(future.map(entry => trackKey(entry.track)))
+    const next: Entry<T>[] = []
+    for (const track of tracks) {
+      if (next.length >= remaining) break
+      const key = trackKey(track)
+      if (seen.has(key)) continue
+      seen.add(key)
+      next.push(this.entry(track))
+    }
+    if (next.length) this.set({ queue: [...queue.slice(0, Math.max(0, index)).filter(entry => !seen.has(trackKey(entry.track))),
+      ...future, ...next] })
+  }
+  replaceWaveUpcoming(tracks: readonly T[]) {
+    const { mode, queue, active } = this.state()
+    if (mode !== 'wave') return
+    const split = queue.findIndex(entry => entry.id === active) + 1
+    const upcoming = queue.slice(split)
+    const existing = new Map(upcoming.map(entry => [trackKey(entry.track), entry]))
+    const seen = new Set(active === null ? [] : queue.filter(entry => entry.id === active).map(entry => trackKey(entry.track)))
+    const next: Entry<T>[] = []
+    for (const track of tracks) {
+      if (next.length >= waveQueueSize) break
+      const key = trackKey(track)
+      if (seen.has(key)) continue
+      seen.add(key)
+      next.push(existing.get(key) ?? this.entry(track))
+    }
+    if (upcoming.length === next.length && upcoming.every((entry, i) => entry === next[i])) return
+    const before = queue.slice(0, split).filter(entry => entry.id === active || !seen.has(trackKey(entry.track)))
+    this.set({ queue: [...before, ...next] })
+  }
+  waitForWave() {
+    const { mode, phase } = this.state()
+    if (mode !== 'wave' || (phase !== 'Error' && phase !== 'Ended')) return
+    void this.release().catch(() => {})
+    this.set({ queue: [], active: null, phase: 'Idle', position: 0, duration: 0, error: '', playbackRate: defaultPlaybackRate })
   }
   stop = () => {
+    this.listening?.finish('switched')
     const stopped = this.release()
     const epoch = this.epoch
-    this.set({ active: null, phase: 'Idle', position: 0, duration: 0, error: '' })
+    this.set({ active: null, phase: 'Idle', position: 0, duration: 0, error: '', mode: 'manual', playbackRate: defaultPlaybackRate })
     void stopped.catch(error => this.fail(epoch, error))
   }
   clear = () => { this.stop(); this.set({ queue: [] }) }
@@ -253,12 +346,12 @@ export class PlaybackEngine<T extends Track = Track> {
       duration: current?.track.durationMs ?? 0, position: current ? saved.position : 0 })
   }
 
-  reconcile(tracks: T[]) {
+  reconcile(tracks: T[], keep?: (track: T) => boolean) {
     const { queue, active } = this.state()
     const library = new Map(tracks.map(track => [trackKey(track), track]))
     const updated = queue.flatMap(entry => {
       const track = library.get(trackKey(entry.track))
-      return track ? [{ ...entry, track }] : []
+      return track ? [{ ...entry, track }] : keep?.(entry.track) ? [entry] : []
     })
     if (active !== null && !updated.some(item => item.id === active)) this.stop()
     this.set({ queue: updated })

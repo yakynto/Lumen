@@ -1,4 +1,5 @@
 import type { Track } from '../../types/track'
+import { playlistSkipReasons, type PlaylistSkip } from '../../types/soundcloudImport'
 import { artworkUrl, publicLink } from './links'
 
 export interface WidgetSound {
@@ -20,6 +21,46 @@ export interface WidgetPlaylistSound extends Omit<WidgetSound, 'duration' | 'use
 }
 
 export const playlistTrackLimit = 1000
+
+function trackId(value: unknown): string | null {
+  return (typeof value === 'string' || (typeof value === 'number' && Number.isSafeInteger(value))) &&
+    /^\d{1,24}$/.test(String(value)) ? String(value) : null
+}
+
+function displayText(value: unknown, limit: number): string | null {
+  return typeof value === 'string' && value.length <= limit ? value.trim() || null : null
+}
+
+function trackUrl(value: unknown): string | null {
+  try { return publicLink(value, false) } catch { return null }
+}
+
+export function playlistSkip(raw: unknown): PlaylistSkip {
+  const value = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null
+  const id = trackId(value?.id)
+  const title = displayText(value?.title, 1000)
+  const url = trackUrl(value?.permalink_url)
+  const artist = displayText((value?.publisher_metadata as { artist?: unknown } | null)?.artist, 512) ??
+    displayText((value?.user as { username?: unknown } | null)?.username, 512)
+  let reason: PlaylistSkip['reason']
+  if (!value) reason = 'missing-entry'
+  else if (typeof value.kind === 'string' && value.kind.trim() && value.kind !== 'track') reason = 'other-kind'
+  else if (value.sharing !== undefined && value.sharing !== 'public') reason = 'non-public'
+  else if (value.embeddable_by === 'none' || value.embeddable_by === 'me') reason = 'embedding-restricted'
+  else if (value.policy === 'BLOCK' || value.access === 'blocked') reason = 'playback-blocked'
+  else if (value.policy === 'SNIP' || value.access === 'preview') reason = 'preview-only'
+  else if (value.streamable === false) reason = 'not-streamable'
+  else reason = id && title && value.permalink_url != null && !url ? 'invalid-link' : 'incomplete'
+  return { trackId: id, title, artist, artwork: artworkUrl(value?.artwork_url), url, reason }
+}
+
+export function readPlaylistSkip(raw: unknown): PlaylistSkip {
+  const value = raw as Partial<PlaylistSkip> | null
+  const reason = value?.reason
+  if (!reason || !playlistSkipReasons.includes(reason) || reason === 'duplicate') throw new Error('Invalid skipped track')
+  return { trackId: trackId(value.trackId), title: displayText(value.title, 1000), artist: displayText(value.artist, 512),
+    artwork: artworkUrl(value.artwork), url: trackUrl(value.url), reason }
+}
 
 export function playlistSound(raw: unknown): WidgetPlaylistSound | null {
   if (!raw || typeof raw !== 'object') return null

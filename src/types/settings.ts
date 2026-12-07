@@ -1,4 +1,6 @@
 import { defaultThemeId, ThemeRegistry } from '../themes/ThemeRegistry'
+import { defaultMotion, motionWith, type MotionSettings } from './motion'
+import { defaultPlaybackRate, playbackRates, type PlaybackRate } from './playbackSpeed'
 
 export const defaultShortcuts = {
   search: 'Ctrl+KeyK', play: 'Space', mute: 'KeyM', next: 'KeyN', previous: 'KeyP',
@@ -27,6 +29,9 @@ export type FullscreenAppearance = typeof fullscreenDefaults & typeof fullscreen
   fullscreenBackgroundSource: 'artwork' | 'theme'
 }
 
+export const favoritesSorts = ['recent', 'oldest', 'title', 'artist', 'duration'] as const
+export type FavoritesSort = typeof favoritesSorts[number]
+
 export interface AppSettings extends FullscreenAppearance {
   language: 'ru' | 'en'
   login: boolean
@@ -34,17 +39,22 @@ export interface AppSettings extends FullscreenAppearance {
   close: 'quit' | 'tray'
   restoreTrack: boolean
   restoreQueue: boolean
+  playbackRate: PlaybackRate
+  preservePitch: boolean
   autoplay: false
   theme: string
   accent: string
   background: string
   scale: number
   compact: boolean
+  favoritesView: 'list' | 'grid'
+  favoritesSort: FavoritesSort
   collapsed: boolean
   panel: boolean
   glow: boolean
   glowIntensity: number
   animations: boolean
+  motion: MotionSettings
   autoScan: boolean
   disabledProviders: string[]
   hotkeys: boolean
@@ -58,9 +68,12 @@ export const defaults: AppSettings = {
   fullscreenBackgroundSource: 'artwork',
   language: 'ru', login: false, minimizeToTray: false, close: 'quit',
   restoreTrack: true, restoreQueue: true, autoplay: false,
+  playbackRate: defaultPlaybackRate, preservePitch: true,
   theme: defaultThemeId, accent: ThemeRegistry.get(defaultThemeId).tokens.accent,
-  background: ThemeRegistry.get(defaultThemeId).tokens.bg, scale: 100, compact: false, collapsed: false,
+  background: ThemeRegistry.get(defaultThemeId).tokens.bg, scale: 100, compact: false, favoritesView: 'list', collapsed: false,
+  favoritesSort: 'recent',
   panel: true, glow: true, glowIntensity: 42, animations: true, autoScan: false,
+  motion: defaultMotion,
   disabledProviders: [], hotkeys: true, shortcuts: defaultShortcuts,
 }
 
@@ -88,15 +101,34 @@ export function settingsWith(base: AppSettings, value: unknown): AppSettings {
         if (typeof input !== 'boolean') throw new Error('Invalid setting')
         result.autoplay = false
         break
-      case 'login': case 'minimizeToTray': case 'restoreTrack': case 'restoreQueue':
+      case 'login': case 'minimizeToTray': case 'restoreTrack': case 'restoreQueue': case 'preservePitch':
       case 'compact': case 'collapsed': case 'panel': case 'glow': case 'animations': case 'autoScan': case 'hotkeys':
         if (typeof input !== 'boolean') throw new Error('Invalid setting')
         result[key] = input
+        break
+      case 'playbackRate': {
+        const rate = playbackRates.find(rate => rate === input)
+        if (rate === undefined) throw new Error('Invalid playback rate')
+        result.playbackRate = rate
+        break
+      }
+      case 'motion':
+        result.motion = motionWith(base.motion, input)
         break
       case 'language':
         if (input !== 'ru' && input !== 'en') throw new Error('Invalid language')
         result.language = input
         break
+      case 'favoritesView':
+        if (input !== 'list' && input !== 'grid') throw new Error('Invalid favorites view')
+        result.favoritesView = input
+        break
+      case 'favoritesSort': {
+        const sort = favoritesSorts.find(sort => sort === input)
+        if (!sort) throw new Error('Invalid favorites sort')
+        result.favoritesSort = sort
+        break
+      }
       case 'close':
         if (input !== 'quit' && input !== 'tray') throw new Error('Invalid close behavior')
         result.close = input
@@ -156,5 +188,9 @@ export function settingsWith(base: AppSettings, value: unknown): AppSettings {
       default: throw new Error('Unknown setting')
     }
   }
+  if (!Object.hasOwn(patch, 'motion') && Object.hasOwn(patch, 'animations')) {
+    result.motion = { ...base.motion, mode: result.animations ? (base.motion.mode === 'off' ? 'standard' : base.motion.mode) : 'off' }
+  }
+  result.animations = result.motion.mode !== 'off'
   return result
 }

@@ -42,6 +42,12 @@ export function parseLibraryAction(raw: unknown): LibraryAction {
     return { kind, tracks: Array.from(tracks, parseTrackKey) }
   }
   if (kind === 'removeLocal') return { kind, track: localTrackKey(track) }
+  if (kind === 'removeAllLocalTracks') return { kind }
+  if (kind === 'removeLocalTracks') {
+    const { tracks } = record(raw)
+    if (!Array.isArray(tracks) || !tracks.length) throw new Error('Invalid local track selection')
+    return { kind, tracks: Array.from(tracks, localTrackKey) }
+  }
   if (kind === 'removeSoundCloud') {
     const key = parseTrackKey(track)
     if (key.providerId !== 'soundcloud' || !/^\d{1,24}$/.test(key.trackId)) throw new Error('Invalid SoundCloud track')

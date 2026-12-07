@@ -59,7 +59,7 @@ export function installMediaControls<T extends Track>(engine: PlaybackEngine<T>,
     media.playbackState = isRunning(s.phase) ? 'playing' : track ? 'paused' : 'none'
     if (typeof media.setPositionState === 'function') {
       if (track && s.duration > 0) media.setPositionState({ duration: s.duration / 1000,
-        position: Math.min(s.duration, s.position) / 1000, playbackRate: 1 })
+        position: Math.min(s.duration, s.position) / 1000, playbackRate: s.playbackRate })
       else media.setPositionState()
     }
   })

@@ -7,6 +7,7 @@ import { PlaybackEngine } from '../src/playback/PlaybackEngine'
 import { restoreSession } from '../src/playback/session'
 import { trackKey, type Track } from '../src/types/track'
 import { join } from 'node:path'
+import { playbackRates } from '../src/types/playbackSpeed'
 
 const local: Track = { providerId: 'local', trackId: 'old-key', title: 'Track', artist: null,
   album: null, durationMs: 1000, artwork: null, metadata: {} }
@@ -16,13 +17,25 @@ const remote: Track = { ...local, providerId: 'soundcloud', trackId: '81', title
 const fingerprint = 'a'.repeat(64)
 
 describe('app preferences', () => {
+  it('defaults to normal speed with pitch preservation and validates all nine rates', () => {
+    expect(defaults).toMatchObject({ playbackRate: 1, preservePitch: true })
+    for (const playbackRate of playbackRates) {
+      expect(settingsWith(defaults, { playbackRate, preservePitch: false })).toMatchObject({ playbackRate, preservePitch: false })
+    }
+    for (const playbackRate of [0, 0.9, 3, '1.25', NaN]) expect(() => settingsWith(defaults, { playbackRate })).toThrow()
+    expect(() => settingsWith(defaults, { preservePitch: 'false' })).toThrow()
+  })
+
   it('validates an allowlist of settings and shortcut bindings', () => {
     expect(defaults.autoplay).toBe(false)
     expect(settingsWith(defaults, { autoplay: true }).autoplay).toBe(false)
-    const patch = { language: 'en', accent: '#AA33EF', scale: 110, close: 'tray', disabledProviders: ['local', 'local'] }
+    expect(settingsWith(defaults, { language: 'en' }).favoritesView).toBe('list')
+    const patch = { language: 'en', accent: '#AA33EF', scale: 110, close: 'tray',
+      favoritesView: 'grid', favoritesSort: 'oldest', disabledProviders: ['local', 'local'] }
     expect(settingsWith(defaults, patch)).toMatchObject({ ...patch, accent: '#aa33ef', disabledProviders: ['local'] })
     for (const invalid of [{ token: 'secret' }, { scale: 50 }, { background: 'url(file:///secret)' }, { autoplay: 1 },
-      { shortcuts: { search: 'Alt+F4' } }, { shortcuts: { search: 'Space' } }, { disabledProviders: ['../local'] }]) {
+      { shortcuts: { search: 'Alt+F4' } }, { shortcuts: { search: 'Space' } }, { disabledProviders: ['../local'] },
+      { favoritesView: 'unknown' }, { favoritesSort: 'unknown' }]) {
       expect(() => settingsWith(defaults, invalid)).toThrow()
     }
     expect(shortcutOf({ code: 'KeyK', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false })).toBe('Ctrl+KeyK')

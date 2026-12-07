@@ -107,7 +107,7 @@ export function SearchPage({ tracks, revision, providers, query, setQuery, actio
     const row = saved.get(trackKey(track))
     if (row) return [row]
     if (track.providerId !== 'soundcloud' || soundCloud?.searchScope !== 'catalog') return []
-    return [{ ...track, searchOnly: true, favorite: false, missing: false, addedOrder: null, lastPlayed: null }]
+    return [{ ...track, searchOnly: true, favorite: false, likedAt: null, likeOrder: null, missing: false, addedOrder: null, lastPlayed: null }]
   })
   const savedSoundCloud = soundCloud?.searchScope === 'library'
   const showSoundCloudScope = savedSoundCloud && (source === soundCloud.id || !source && !!term)

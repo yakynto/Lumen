@@ -118,7 +118,8 @@ describe('library and migrations', () => {
     expect(library.apply(removal)).toBe(2)
     expect(library.apply(removal)).toBe(0)
     expect(library.snapshot().playlists).toEqual(playlists)
-    expect(library.snapshot().tracks).toEqual(tracks.map(track => ({ ...track, favorite: track.trackId === existing.trackId })))
+    expect(library.snapshot().tracks).toEqual(tracks.map(track => track.trackId === existing.trackId
+      ? track : { ...track, favorite: false, likedAt: null, likeOrder: null }))
     expect(() => parseLibraryAction({ kind: 'removeFavorites', tracks: [] })).toThrow()
   })
 })

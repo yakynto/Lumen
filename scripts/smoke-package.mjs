@@ -64,6 +64,7 @@ try {
   const initial = await launch(`(async () => {
     ${ready}
     const status = await window.lumen.status()
+    const statistics = await window.lumen.statistics('week')
     const recommendations = await window.lumen.recommendations('cached')
     const heading = document.querySelector('h1')?.textContent
     const recommendationsHeading = document.querySelector('#recommendations-heading')?.textContent
@@ -90,7 +91,7 @@ try {
       fullscreenStyle: 'ambient-glow', fullscreenBackgroundSource: 'theme',
       fullscreenGlowIntensity: 74, fullscreenGlowSize: 140, fullscreenGlowBlur: 125 })
     return { heading, recommendationsHeading, recommendationMode: recommendations.mode, importDialog, likesLabel,
-      invalidPlaylist, invalidLikes, status, settings }
+      invalidPlaylist, invalidLikes, status, settings, statistics }
   })()`)
   assert.equal(initial.heading, 'Главная')
   assert.equal(initial.recommendationsHeading, 'Рекомендации')
@@ -101,6 +102,8 @@ try {
   assert.deepEqual(initial.invalidLikes, { status: 'invalid' })
   assert.equal(initial.status.version, manifest.version)
   assert.equal(initial.status.trackCount, 0)
+  assert.equal(initial.statistics.metrics.plays, 0)
+  assert.equal(initial.statistics.hours.length, 24)
   assert.equal(initial.status.systemLogin, process.platform === 'win32')
   assert.deepEqual(initial.status.providers.map(item => item.id), ['local', 'soundcloud'])
   assert.equal(initial.settings.minimizeToTray, true)
@@ -119,6 +122,7 @@ try {
   assert.equal(restarted.heading, 'Home')
   assert.deepEqual(restarted.settings, initial.settings)
   assert.equal(restarted.animations, 'false')
+  assert.equal(restarted.settings.motion.mode, 'off')
   assert.equal(restarted.theme, 'light')
   assert.equal(restarted.background, 'rgb(245, 245, 247)')
   assert.match(restarted.startupPalette, /color-scheme: light/)
@@ -127,13 +131,17 @@ try {
     ${ready}
     document.querySelector('.nav-item[aria-label="Settings"]').click()
     for (let i = 0; i < 40 && !document.querySelector('.settings-index'); i++) await new Promise(resolve => setTimeout(resolve, 50))
+    document.querySelector('.settings-index button[data-category=motion]').click()
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    const motionEnabled = document.querySelector('#motion-enabled')?.checked
+    const systemMotion = document.querySelector('#motion-follow-system')?.checked
     Array.from(document.querySelectorAll('.settings-index button')).find(el => el.textContent.trim() === 'Zapret').click()
     for (let i = 0; i < 160 && !document.querySelector('.zap-overview'); i++) await new Promise(resolve => setTimeout(resolve, 50))
-    return { title: document.querySelector('h1')?.textContent, overview: !!document.querySelector('.zap-overview'),
-      sections: document.querySelectorAll('.zap-nav button').length }
+    return { title: document.querySelector('#settings-zapret .zap-page h1')?.textContent, overview: !!document.querySelector('.zap-overview'),
+      sections: document.querySelectorAll('.zap-nav button').length, motionEnabled, systemMotion }
   })()`, 16000)
-  assert.deepEqual(zapret, { title: 'Zapret', overview: true, sections: 7 })
-  console.log('PASS · Packaged Lumen.exe, imports, recommendations, tray assets, preferences across restart and Zapret overview through preload IPC')
+  assert.deepEqual(zapret, { title: 'Zapret', overview: true, sections: 7, motionEnabled: false, systemMotion: false })
+  console.log('PASS · Packaged Lumen.exe, Motion, statistics worker, imports, recommendations, preferences across restart and Zapret overview through preload IPC')
 } finally {
   await rm(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 })
 }

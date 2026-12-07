@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { openDatabase } from '../src/database/database'
 import { TrackLibrary } from '../src/library/TrackLibrary'
 import { SoundCloudPlaylistImport, playlistDetails } from '../src/main/SoundCloudPlaylistImport'
+import { fromPlaylistSound } from '../src/providers/soundcloud/metadata'
 import { readPlaylist } from '../src/providers/soundcloud/readPlaylist'
 import { collectPlaylist, type PlaylistWidget } from '../src/providers/soundcloud/widgetPlaylist'
 import type { WidgetTransport } from '../src/providers/soundcloud/WidgetFrame'
@@ -52,11 +53,15 @@ describe('SoundCloud playlist import', () => {
       expect(fetch).toHaveBeenCalledTimes(2)
       expect(reopened.snapshot().playlists[0]).toMatchObject({ name: 'Edited name', artwork: cover, sourceUrl: link,
         tracks: [{ trackId: '41' }] })
+      expect(reopened.playlistImportReport(1)?.report).toMatchObject({ count: 2, skipped: [
+        { trackId: '43', title: first.title, artist: 'Forss', reason: 'non-public' },
+        { trackId: '41', reason: 'duplicate' }, { trackId: '44', reason: 'preview-only' },
+      ] })
       expect(reopened.tracks().find(track => track.trackId === '41')?.favorite).toBe(true)
     } finally { db.close(); await rm(folder, { recursive: true, force: true }) }
   })
 
-  it('handles ambiguous provider failures, empty playlists, missing public tracks and unsafe redirects without creating rows', async () => {
+  it('handles ambiguous failures and saves a report when every track is skipped', async () => {
     const db = openDatabase(':memory:')
     try {
       const library = new TrackLibrary(db)
@@ -71,17 +76,52 @@ describe('SoundCloud playlist import', () => {
       expect(await importer.prepare('https://on.soundcloud.com/example')).toEqual({ status: 'invalid' })
       expect(fetch).toHaveBeenCalledTimes(2)
       fetch.mockImplementation(async () => new Response(null, { status: 503 }))
-      for (const [batch, status] of [[{ total: 0, sounds: [] }, 'empty'],
-        [{ total: 2, sounds: [{ ...first, policy: 'BLOCK' }] }, 'no-tracks']] as const) {
+      for (const [batch, expected] of [[{ total: 0, sounds: [] }, { status: 'empty' }],
+        [{ total: 2, sounds: [{ ...first, policy: 'BLOCK' }] },
+          { status: 'imported', playlistId: 1, count: 0, skipped: 2 }]] as const) {
         const prepared = await importer.prepare(link)
         if (prepared.status !== 'ready') throw new Error('Expected fallback preparation')
-        expect(importer.save(prepared.token, batch)).toEqual({ status })
+        expect(importer.save(prepared.token, batch)).toEqual(expected)
         expect(importer.save(prepared.token, batch)).toEqual({ status: 'save-failed' })
       }
-      expect(library.snapshot().playlists).toEqual([])
+      expect(library.snapshot().playlists).toMatchObject([{ tracks: [], hasImportReport: true }])
+      expect(library.playlistImportReport(1)?.report.skipped).toMatchObject([
+        { trackId: '41', reason: 'playback-blocked' },
+        { trackId: null, artwork: null, title: null, artist: null, url: null, reason: 'missing-entry' },
+      ])
       expect(library.count()).toBe(0)
       expect(await playlistDetails(link, async () => Response.json({ title: 'Keep my title', thumbnail_url: 'https://example.invalid/pic' })))
         .toEqual({ name: 'Keep my title', artwork: null })
+    } finally { db.close() }
+  })
+
+  it('retries selected tracks, preserves playlist edits and ignores duplicate and stale retries', async () => {
+    const db = openDatabase(':memory:')
+    try {
+      const library = new TrackLibrary(db)
+      const importer = new SoundCloudPlaylistImport(library, async () => Response.json({ title: 'Imported' }), () => true)
+      const prepared = await importer.prepare(link)
+      if (prepared.status !== 'ready') throw new Error('Expected valid preparation')
+      const third = { ...second, id: 43, title: 'Third', permalink_url: 'https://soundcloud.com/forss/third' }
+      const blocked = { ...first, id: 44, policy: 'BLOCK' }
+      expect(importer.save(prepared.token, { total: 4, sounds: [first, { id: 42, title: second.title },
+        { id: 43, artwork_url: third.artwork_url }, blocked] })).toMatchObject({ status: 'imported', count: 1, skipped: 3 })
+      library.apply({ kind: 'editPlaylist', id: 1, name: 'Edited', description: 'Kept' })
+      library.save(fromPlaylistSound(second)!)
+      library.apply({ kind: 'playlistTrack', id: 1, track: { providerId: 'soundcloud', trackId: '42' }, value: true })
+      expect(importer.prepareRetry(1, 3)).toEqual({ status: 'invalid' })
+      const single = importer.prepareRetry(1, 1)
+      const bulk = importer.prepareRetry(1, null)
+      if (single.status !== 'ready' || bulk.status !== 'ready') throw new Error('Expected valid retry')
+      const batch = { total: 5, sounds: [third, first, second, second, blocked] }
+      expect(importer.saveRetry(single.token, batch)).toMatchObject({ status: 'retried', report: { count: 1, skipped: [
+        { trackId: '43', artwork: third.artwork_url, reason: 'incomplete' }, { trackId: '44', reason: 'playback-blocked' },
+      ] } })
+      expect(importer.saveRetry(bulk.token, batch)).toMatchObject({ status: 'retried', report: { count: 2, skipped: [{ trackId: '44' }] } })
+      expect(importer.saveRetry(bulk.token, batch)).toEqual({ status: 'save-failed' })
+      expect(library.snapshot().playlists[0]).toMatchObject({ name: 'Edited', description: 'Kept',
+        tracks: [{ trackId: '41' }, { trackId: '42' }, { trackId: '43' }] })
+      expect(library.playlistImportReport(1)?.report.skipped).toMatchObject([{ trackId: '44' }])
     } finally { db.close() }
   })
 
@@ -124,6 +164,8 @@ describe('SoundCloud playlist import', () => {
       const result = await pending
       expect(result.total).toBe(3)
       expect(result.sounds.map(item => item.id)).toEqual(['42', '41'])
+      expect(result.skipped).toMatchObject([{ trackId: '999', title: first.title, artist: 'Forss',
+        url: first.permalink_url, reason: 'playback-blocked' }])
       expect(widget.load).toHaveBeenCalledWith(link, expect.objectContaining({ start_track: 0, auto_play: false }))
       expect(progress).toHaveBeenLastCalledWith({ processed: 3, total: 3 })
     } finally { vi.useRealTimers() }

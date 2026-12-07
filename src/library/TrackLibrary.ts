@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { basename, isAbsolute, relative, sep } from 'node:path'
 import { trackKey, type Track, type TrackKey } from '../types/track'
 import type { LibraryAction, LibrarySnapshot, LibraryTrack, Playlist } from '../types/library'
+import type { PlaylistImportReport } from '../types/soundcloudImport'
 import { parseCover, portableArtwork, portableOnline, type PortablePlaylist, type PortableTrack } from './playlistTransfer'
 import { artworkUrl, publicLink } from '../providers/soundcloud/links'
 
@@ -38,6 +39,8 @@ function within(root: string, path: string) {
   const child = relative(root, path)
   return child !== '' && child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child)
 }
+
+const nextLikeOrder = '(SELECT coalesce(max(like_order), 0) + 1 FROM tracks WHERE like_order IS NOT NULL)'
 
 export class TrackLibrary {
   private searchVersion = 0
@@ -103,7 +106,30 @@ export class TrackLibrary {
     return id
   }
 
-  saveCollection(tracks: Track[], collection?: { url: string; name: string; artwork?: string | null }):
+  playlistImportReport(id: number): { url: string; report: PlaylistImportReport } | null {
+    const row = this.db.prepare('SELECT source_url, import_report FROM playlists WHERE id=?').get(id)
+    if (typeof row?.source_url !== 'string' || typeof row.import_report !== 'string') return null
+    return { url: row.source_url, report: JSON.parse(row.import_report) as PlaylistImportReport }
+  }
+
+  savePlaylistRetry(id: number, tracks: Track[], report: PlaylistImportReport): PlaylistImportReport {
+    let added = 0
+    this.transaction(() => {
+      const last = this.db.prepare('SELECT coalesce(max(position),0) AS position FROM playlist_tracks WHERE playlist_id=?')
+      let position = Number(last.get(id)?.position)
+      const add = this.db.prepare(`INSERT OR IGNORE INTO playlist_tracks(playlist_id, provider_id, track_id, position)
+        VALUES (?, ?, ?, ?)`)
+      for (const track of tracks) {
+        this.save(track)
+        added += Number(add.run(id, track.providerId, track.trackId, ++position).changes)
+      }
+      this.db.prepare('UPDATE playlists SET import_report=? WHERE id=?')
+        .run(JSON.stringify({ ...report, count: report.count + added }), id)
+    })
+    return { ...report, count: report.count + added }
+  }
+
+  saveCollection(tracks: Track[], collection?: { url: string; name: string; artwork?: string | null; report?: PlaylistImportReport }):
     { playlistId: number; existing: boolean; count: number } | undefined {
     this.db.exec('BEGIN IMMEDIATE')
     try {
@@ -116,8 +142,8 @@ export class TrackLibrary {
       for (const track of tracks.slice().reverse()) this.save(track)
       let result: { playlistId: number; existing: boolean; count: number } | undefined
       if (collection) {
-        const { lastInsertRowid } = this.db.prepare('INSERT INTO playlists(name, source_url, source_artwork) VALUES (?, ?, ?)')
-          .run(collection.name, collection.url, artworkUrl(collection.artwork))
+        const { lastInsertRowid } = this.db.prepare('INSERT INTO playlists(name, source_url, source_artwork, import_report) VALUES (?, ?, ?, ?)')
+          .run(collection.name, collection.url, artworkUrl(collection.artwork), collection.report ? JSON.stringify(collection.report) : null)
         const playlistId = Number(lastInsertRowid)
         const add = this.db.prepare('INSERT OR IGNORE INTO playlist_tracks(playlist_id, provider_id, track_id) VALUES (?, ?, ?)')
         let count = 0
@@ -197,7 +223,8 @@ export class TrackLibrary {
   clearUnusedArtwork(): number {
     return Number(this.db.prepare(`DELETE FROM artwork
       WHERE NOT EXISTS (SELECT 1 FROM playlists WHERE cover_hash=artwork.hash)
-        AND NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.artwork='lumen://app/artwork/' || artwork.hash)`).run().changes)
+        AND NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.artwork='lumen://app/artwork/' || artwork.hash)
+        AND NOT EXISTS (SELECT 1 FROM statistics_sessions WHERE statistics_sessions.artwork='lumen://app/artwork/' || artwork.hash)`).run().changes)
   }
 
   exportPlaylists(): PortablePlaylist[] {
@@ -270,6 +297,7 @@ export class TrackLibrary {
   }
 
   private removeTracks(keys: TrackKey[]) {
+    let removed = 0
     this.transaction(() => {
       const members = this.db.prepare('DELETE FROM playlist_tracks WHERE provider_id=? AND track_id=?')
       const sources = this.db.prepare('DELETE FROM local_sources WHERE provider_id=? AND track_id=?')
@@ -277,10 +305,11 @@ export class TrackLibrary {
       for (const { providerId, trackId } of keys) {
         members.run(providerId, trackId)
         sources.run(providerId, trackId)
-        tracks.run(providerId, trackId)
+        removed += Number(tracks.run(providerId, trackId).changes)
       }
     })
-    if (keys.length) this.searchVersion++
+    if (removed) this.searchVersion++
+    return removed
   }
 
   duplicate(fingerprint: string): Track | null {
@@ -308,16 +337,19 @@ export class TrackLibrary {
         FROM listening_history GROUP BY provider_id,track_id) h USING(provider_id,track_id)
       ORDER BY t.added_order DESC,t.title,t.track_id`).all()
       .map(row => ({ ...readTrack(row), favorite: row.favorite === 1, addedOrder: row.added_order as number | null,
+        likedAt: row.liked_at as number | null, likeOrder: row.like_order as number | null,
         lastPlayed: row.last_listen as number | null, listenCount: Number(row.listen_count ?? 0), missing: false }))
   }
 
   snapshot(): LibrarySnapshot {
     const playlists = new Map<number, Playlist>()
-    for (const row of this.db.prepare('SELECT id,name,description,cover_hash,source_url,source_artwork FROM playlists ORDER BY id').iterate()) {
+    for (const row of this.db.prepare(`SELECT id,name,description,cover_hash,source_url,source_artwork,
+      import_report IS NOT NULL AS has_import_report FROM playlists ORDER BY id`).iterate()) {
       const id = Number(row.id)
       playlists.set(id, { id, name: String(row.name), description: String(row.description), tracks: [],
         artwork: row.cover_hash ? 'lumen://app/artwork/' + String(row.cover_hash) : artworkUrl(row.source_artwork), customCover: !!row.cover_hash,
-        ...(row.source_url ? { sourceUrl: String(row.source_url) } : {}) })
+        ...(row.source_url ? { sourceUrl: String(row.source_url) } : {}),
+        ...(row.has_import_report ? { hasImportReport: true } : {}) })
     }
     for (const row of this.db.prepare('SELECT playlist_id, provider_id, track_id FROM playlist_tracks ORDER BY playlist_id,position,id').iterate()) {
       playlists.get(Number(row.playlist_id))?.tracks.push({
@@ -348,10 +380,16 @@ export class TrackLibrary {
       return Number(this.db.prepare('INSERT INTO playlists (name) VALUES (?)').run(action.name).lastInsertRowid)
     }
     switch (action.kind) {
+      case 'removeAllLocalTracks':
+        return this.removeTracks(this.db.prepare("SELECT track_id FROM tracks WHERE provider_id='local'").all()
+          .map(row => ({ providerId: 'local', trackId: String(row.track_id) })))
+      case 'removeLocalTracks':
+        return this.removeTracks(action.tracks)
       case 'removeFavorites': {
         let removed = 0
         this.transaction(() => {
-          const clear = this.db.prepare('UPDATE tracks SET favorite=0 WHERE provider_id=? AND track_id=? AND favorite=1')
+          const clear = this.db.prepare(`UPDATE tracks SET favorite=0, liked_at=NULL, like_order=NULL
+            WHERE provider_id=? AND track_id=? AND favorite=1`)
           for (const track of action.tracks) removed += Number(clear.run(track.providerId, track.trackId).changes)
         })
         return removed
@@ -377,10 +415,10 @@ export class TrackLibrary {
         let added = 0
         this.transaction(() => {
           if (!this.db.prepare('SELECT 1 FROM playlists WHERE id=?').get(action.id)) throw new Error('Unknown playlist')
-          added = Number(this.db.prepare(`UPDATE tracks SET favorite=1
+          added = Number(this.db.prepare(`UPDATE tracks SET favorite=1, liked_at=?, like_order=${nextLikeOrder}
             WHERE favorite=0 AND (provider_id, track_id) IN (
               SELECT provider_id, track_id FROM playlist_tracks WHERE playlist_id=?
-            )`).run(action.id).changes)
+            )`).run(Date.now(), action.id).changes)
         })
         return added
       }
@@ -440,8 +478,10 @@ export class TrackLibrary {
       return
     }
     if (action.kind === 'favorite') {
-      this.db.prepare('UPDATE tracks SET favorite=? WHERE provider_id=? AND track_id=?')
-        .run(Number(action.value), providerId, trackId)
+      const favorite = Number(action.value)
+      this.db.prepare(`UPDATE tracks SET favorite=?, liked_at=?, like_order=CASE WHEN ? THEN ${nextLikeOrder} ELSE NULL END
+        WHERE provider_id=? AND track_id=? AND favorite<>?`)
+        .run(favorite, action.value ? Date.now() : null, favorite, providerId, trackId, favorite)
     } else if (action.value) {
       this.db.prepare('INSERT OR IGNORE INTO playlist_tracks (playlist_id, provider_id, track_id) VALUES (?, ?, ?)')
         .run(action.id, providerId, trackId)

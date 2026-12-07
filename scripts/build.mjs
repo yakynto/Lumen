@@ -19,6 +19,8 @@ const themeRegistry = {
 
 // Ship self-contained bundles. The sandboxed preload can only require Electron.
 await Promise.all([
+  build({ entryPoints: ['src/main/statisticsWorker.ts'], outfile: 'dist/main/statistics-worker.mjs',
+    platform: 'node', target: 'node24', bundle: true, format: 'esm' }),
   build({ entryPoints: ['src/providers/soundcloud/widgetBridge.ts'], outfile: 'dist/widget/bridge.js',
     platform: 'browser', bundle: true, format: 'iife' }),
   build({ entryPoints: ['src/recommendations/decodeAudio.ts'], outfile: 'dist/main/decode-audio.js',

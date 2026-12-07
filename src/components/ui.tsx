@@ -1,10 +1,11 @@
 import { t } from '../renderer/language'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { Cloud, Disc3, HardDrive, Radio, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Track } from '../types/track'
 import { featureArtwork } from '../renderer/artworkColor'
+import { motion } from '../renderer/MotionController'
 
 export function IconButton({ icon: Icon, label, className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
   icon: LucideIcon
@@ -37,33 +38,46 @@ function StaticCover({ url, className }: { url: string | null; className: string
 }
 
 function AnimatedCover({ url, className, large }: { url: string | null; className: string; large: boolean }) {
-  const [picture, setPicture] = useState<{ current: string | null; rear: string | null }>({ current: null, rear: null })
   const [broken, setBroken] = useState<string>()
   const [fallback, setFallback] = useState<string>()
   const preferred = url && large && url !== fallback ? featureArtwork(url) : url
   const candidate = preferred && url && url !== broken ? preferred : null
-  const front = candidate ? picture.current : null
-  const rear = front === candidate ? picture.rear : front
+  const [request, setRequest] = useState({ url: candidate, id: 1 })
+  const [layers, setLayers] = useState<{ url: string | null; id: number }[]>([{ url: null, id: 0 }])
+  if (request.url !== candidate) setRequest({ url: candidate, id: request.id + 1 })
+  const front = layers.at(-1)!
+  const promote = () => setLayers(previous => {
+    const current = previous.at(-1)
+    if (current?.id === request.id || (!current?.url && !request.url)) return previous
+    return motion.allows('track') ? [...previous.slice(-3), request] : [request]
+  })
+
+  useLayoutEffect(() => {
+    if (!request.url) promote()
+  }, [request])
 
   useEffect(() => {
-    if (!candidate) setPicture(previous => previous.current ? { current: null, rear: null } : previous)
-  }, [candidate])
-
-  useEffect(() => {
-    if (!picture.rear) return
-    const timer = setTimeout(() => setPicture(previous => ({ ...previous, rear: null })), 230)
+    if (layers.length < 2) return
+    const timer = setTimeout(() => setLayers(previous => previous === layers ? [front] : previous), motion.duration('cover') + 30)
     return () => clearTimeout(timer)
-  }, [picture])
+  }, [layers, front])
+
+  const artwork = request.url && request.id !== front.id ? [...layers, request] : layers
 
   return <div className={'cover cover-changing ' + className}>
-    {!front && <Disc3 size={20} strokeWidth={1.45} aria-hidden="true" />}
-    {rear && candidate && <img className="cover-image cover-rear" src={rear} alt="" draggable={false} />}
-    {candidate && <img key={candidate} className="cover-image cover-front" data-ready={candidate === front}
-      src={candidate} alt="" draggable={false} onError={() => {
-        if (candidate !== url && url) setFallback(url)
-        else setBroken(candidate)
-      }}
-      onLoad={() => setPicture(previous => previous.current === candidate ? previous : { current: candidate, rear: previous.current })} />}
+    {artwork.map(layer => {
+      const ready = layers.includes(layer)
+      const rear = ready && layer !== front
+      return layer.url ? <img key={layer.id} className={'cover-image cover-layer ' + (rear ? 'cover-rear' : 'cover-front')} data-ready={ready}
+        src={layer.url} alt="" draggable={false} onError={() => {
+          if (layer !== request) return
+          if (layer.url !== url && url) setFallback(url)
+          else setBroken(layer.url ?? undefined)
+        }} onLoad={() => { if (layer === request) promote() }} /> :
+        <span key={layer.id} className={'cover-placeholder cover-layer' + (rear ? ' cover-rear' : '')} data-ready="true">
+          <Disc3 size={20} strokeWidth={1.45} aria-hidden="true" />
+        </span>
+    })}
   </div>
 }
 

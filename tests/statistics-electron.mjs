@@ -1,0 +1,208 @@
+import { app, dialog, session } from 'electron'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { copyFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { DatabaseSync } from 'node:sqlite'
+
+app.setPath('userData', process.env.LUMEN_TEST_PROFILE)
+app.once('ready', () => {
+  const sdk = readFileSync(new URL('./fixtures/widget-api.js', import.meta.url), 'utf8')
+  session.defaultSession.protocol.handle('https', request => request.url === 'https://w.soundcloud.com/player/api.js'
+    ? new Response(sdk, { headers: { 'Content-Type': 'text/javascript' } })
+    : new Response('<!doctype html><title>Widget fixture</title>'))
+})
+
+app.once('browser-window-created', (_event, win) => {
+  const contents = win.webContents
+  contents.setBackgroundThrottling(false)
+  contents.once('did-finish-load', async () => {
+    const read = script => contents.executeJavaScript(script, true)
+    const click = selector => read('document.querySelector(' + JSON.stringify(selector) + ').click()')
+    const nav = label => click('.nav-item[aria-label="' + label + '"]')
+    const report = () => read("window.lumen.statistics('all')")
+    async function wait(script) {
+      for (let i = 0; i < 160; i++) {
+        if (await read('(async () => Boolean(await (' + script + ')))()')) return
+        await delay(50)
+      }
+      assert.fail('Expected statistics condition: ' + script)
+    }
+
+    try {
+      await wait("document.querySelector('[data-audio-drop]')")
+      if (process.env.LUMEN_TEST_STATISTICS === 'restart') {
+        const previous = await report()
+        assert.ok(previous.metrics.ms >= 5000 && previous.metrics.plays >= 2)
+        assert.equal(await read("!!document.querySelector('.nav-item[aria-label=\"История\"]')"), false)
+        const dates = [1, 10, 45, 130, 420].map(days => {
+          const date = new Date()
+          date.setDate(date.getDate() - days)
+          return date
+        })
+        const track = (await read('window.lumen.library()')).tracks.find(row => row.providerId === 'local')
+        const db = new DatabaseSync(join(app.getPath('userData'), 'library.sqlite'))
+        try {
+          const insert = db.prepare('INSERT INTO listening_history(provider_id,track_id,listened_at) VALUES (?,?,?)')
+          for (const date of dates) insert.run(track.providerId, track.trackId, date.getTime())
+        } finally { db.close() }
+        await read("window.dispatchEvent(new Event('focus'))")
+        await read(`[...document.querySelectorAll('.home-section')].find(section =>
+          section.querySelector('h2')?.textContent === 'Недавно прослушанные').querySelector('.section-heading button').click()`)
+        await wait("document.activeElement?.id === 'statistics-history-heading'")
+        assert.equal(await read("document.querySelector('.statistics-periods [aria-pressed=true]').textContent"), 'Всё время')
+        const timestamp = date => '.history-row time[datetime="' + date.toISOString() + '"]'
+        await wait("document.querySelector(" + JSON.stringify(timestamp(dates[4])) + ")")
+        for (const [index, date] of dates.entries()) {
+          await click(`.statistics-periods button:nth-child(${index + 1})`)
+          assert.equal(await read("!!document.querySelector(" + JSON.stringify(timestamp(date)) + ")"), true)
+          if (dates[index + 1]) assert.equal(await read("!!document.querySelector(" + JSON.stringify(timestamp(dates[index + 1])) + ")"), false)
+        }
+        await read(`document.querySelector(${JSON.stringify(timestamp(dates[4]))}).closest('.history-row')
+          .querySelector('[aria-label^="Убрать запись"]').click()`)
+        await wait("!document.querySelector(" + JSON.stringify(timestamp(dates[4])) + ")")
+        assert.equal((await read('window.lumen.library()')).history.some(row => row.listenedAt === dates[4].getTime()), false)
+        assert.deepEqual(await report(), previous)
+        await wait("document.documentElement.hasAttribute('data-theme-photo') && document.querySelector('.statistics-bar span')")
+        assert.equal(await read(`(() => {
+          const history = document.querySelector('.statistics-history').getBoundingClientRect()
+          const leaders = document.querySelector('.statistics-leaders').getBoundingClientRect()
+          const rankings = document.querySelector('.statistics-rankings > :last-child').getBoundingClientRect()
+          return history.top >= leaders.bottom && history.right <= rankings.left
+        })()`), true)
+        await click('.history-row .track-menu-anchor button')
+        await wait("document.querySelector('.track-menu[aria-label=\"Действия с треком\"]')")
+        await read("document.querySelector('.track-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        assert.match(await read("getComputedStyle(document.querySelector('.statistics-card')).backgroundColor"), /\/ 0\)$|^rgba\(0, 0, 0, 0\)$/)
+        assert.match(await read("getComputedStyle(document.querySelector('.statistics-history')).backgroundColor"), /\/ 0\)$|^rgba\(0, 0, 0, 0\)$/)
+        const barColor = () => read("getComputedStyle(document.querySelector('.statistics-bar span')).backgroundColor")
+        const before = await barColor()
+        await read("for (const token of ['--progress','--active']) document.documentElement.style.setProperty(token, '#d2a96e')")
+        assert.notEqual(await barColor(), before)
+        const size = { width: 680, height: 540 }
+        contents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: size, viewSize: size,
+          viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, scale: 1 })
+        assert.equal(await read("document.querySelector('main').scrollWidth === document.querySelector('main').clientWidth"), true)
+        contents.disableDeviceEmulation()
+        const original = await read('window.lumen.library()')
+        const settings = await read('window.lumen.settings()')
+        await nav('Настройки')
+        await read("document.querySelector('[data-category=statistics]').click()")
+        const reset = `[...document.querySelectorAll('#settings-statistics button')].find(button => button.textContent === 'Сбросить статистику')`
+        await read('window.confirm = () => false; ' + reset + '.click()')
+        assert.deepEqual(await report(), previous)
+        await read('window.confirm = message => message.includes("без возможности восстановления"); ' + reset + '.click()')
+        await wait("document.body.textContent.includes('Статистика прослушиваний сброшена.')")
+        const empty = await report()
+        assert.ok(Object.values(empty.metrics).every(value => value === 0))
+        assert.deepEqual(empty.outcomes, { completed: 0, known: 0, skips: 0 })
+        for (const key of ['days', 'tracks', 'artists', 'genres', 'skipped', 'sources']) assert.deepEqual(empty[key], [])
+        const library = await read('window.lumen.library()')
+        assert.deepEqual(library.history, original.history)
+        assert.deepEqual(library.playlists, original.playlists)
+        assert.deepEqual(library.tracks, original.tracks)
+        assert.deepEqual(await read('window.lumen.settings()'), settings)
+        await nav('Статистика')
+        await wait("document.querySelector('.statistics-page .empty')?.textContent.includes('прослушиваний нет')")
+        assert.deepEqual(await read("[...document.querySelectorAll('.statistics-comparison')].map(node => node.textContent)"), Array(8).fill('0%'))
+        assert.ok(await read("!!document.querySelector('.history-row')"))
+        console.log('PASS · embedded history, five periods, removing a record, custom theme, compact view and independent reset')
+        app.quit()
+        return
+      }
+
+      await nav('Статистика')
+      await wait("document.querySelector('.statistics-page .empty')?.textContent.includes('прослушиваний нет')")
+      assert.equal((await report()).metrics.plays, 0)
+      assert.equal(await read("window.lumen.statistics('invalid').then(() => false, () => true)"), true)
+      assert.equal(await read("window.lumen.recordListening({}).then(() => false, () => true)"), true)
+      const wav = join(app.getPath('userData'), 'Codec wav.wav')
+      await copyFile(fileURLToPath(new URL('./fixtures/codecs/tone.wav', import.meta.url)), wav)
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [wav] })
+      const link = 'https://soundcloud.com/forss/statistics'
+      const sound = { id: 91, title: 'Statistics SoundCloud', user: { username: 'Forss' }, genre: 'Ambient',
+        duration: 4000, artwork_url: null, permalink_url: link }
+      await read(`(async () => {
+        await window.lumen.importFiles()
+        await window.lumen.importSoundCloud(${JSON.stringify(link)}, [${JSON.stringify(sound)}])
+        const { tracks } = await window.lumen.library()
+        await window.lumen.updateLibrary({ kind: 'favorite', track: tracks[0], value: true })
+        await window.lumen.updateLibrary({ kind: 'createPlaylist', name: 'Keep statistics test playlist' })
+        window.dispatchEvent(new Event('focus'))
+      })()`)
+      await nav('Локальная музыка')
+      await wait("document.querySelector('.track-identity[title=\"Codec wav\"]')")
+      await read(`document.querySelector('.track-identity[title="Codec wav"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
+      await wait("(await window.lumen.statistics('all')).outcomes.completed === 1")
+      const local = (await report()).tracks[0]
+      assert.equal(local.providerId, 'local')
+      assert.equal(local.plays, 1)
+      const localDuration = (await read('window.lumen.library()')).tracks.find(track => track.providerId === 'local').durationMs
+      assert.ok(local.ms >= .9 * localDuration && local.ms <= localDuration + 25, JSON.stringify(local))
+
+      await nav('SoundCloud')
+      await wait("document.querySelector('.track-identity[title=\"Statistics SoundCloud\"]')")
+      await read(`document.querySelector('.track-identity[title="Statistics SoundCloud"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
+      await wait("Number(document.querySelector('.player-bar .progress input')?.value) >= 500")
+      await click('.player-bar .play-key')
+      await wait("navigator.mediaSession.playbackState === 'paused'")
+      await delay(1250)
+      assert.equal((await report()).metrics.plays, 1)
+      await click('.player-bar .play-key')
+      await wait("(await window.lumen.statistics('all')).outcomes.completed === 2")
+      const both = await report()
+      assert.equal(both.metrics.plays, 2)
+      assert.equal(both.outcomes.skips, 0)
+      assert.ok(both.tracks.find(track => track.providerId === 'soundcloud').ms >= 3600)
+      assert.deepEqual(both.sources.map(source => source.name), ['local', 'soundcloud'])
+      assert.ok(both.genres.some(genre => genre.name === 'Ambient'))
+
+      await nav('Статистика')
+      await wait("document.querySelector('.statistics-ring')")
+      assert.equal(await read("document.querySelector('.statistics-metrics dd').textContent"), '0')
+      assert.ok(await read("[...document.querySelectorAll('.statistics-ranking-values small')].some(node => node.textContent === '0 мин')"))
+      for (const [index, period] of ['week','month','quarter','year','all'].entries()) {
+        await click(`.statistics-periods button:nth-child(${index + 1})`)
+        await wait("document.querySelector('.statistics-ring')")
+        assert.equal(await read("document.querySelectorAll('.statistics-comparison').length"), period === 'all' ? 0 : 8)
+      }
+      await read(`(() => {
+        const select = document.querySelector('.statistics-controls select')
+        select.value = 'month'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
+      await wait("document.querySelectorAll('.statistics-bars:first-of-type button').length <= 24")
+      await click('.statistics-bar')
+      await wait("document.querySelector('.statistics-chart-detail span').textContent.includes('Прослушивания:')")
+      if (process.env.LUMEN_TEST_SCREENSHOT) {
+        await writeFile(process.env.LUMEN_TEST_SCREENSHOT + '-statistics.png', (await contents.capturePage()).toPNG())
+      }
+      await click('.statistics-ranking button[aria-label="Воспроизвести · Codec wav"]')
+      await wait("document.querySelector('#lumen-local-audio')?.currentTime > .1")
+
+      await read(`(async () => {
+        const canvas = new OffscreenCanvas(64, 64)
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = '#224477'
+        ctx.fillRect(0, 0, 64, 64)
+        const image = await window.lumen.stageThemeImage(new Uint8Array(await (await canvas.convertToBlob({type:'image/jpeg'})).arrayBuffer()),
+          new Uint8Array(ctx.getImageData(0,0,64,64).data))
+        await window.lumen.saveCustomTheme(null, { name: 'Statistics test theme', imageHash: image.hash, accent: null,
+          photo: { enabled: true, blur: 8, darken: 20, transparency: 15, panels: 100, saturation: 100, scale: 100, x: 50, y: 50 } })
+        window.dispatchEvent(new Event('focus'))
+      })()`)
+      console.log('PASS · real local WAV, SoundCloud adapter, periods, charts and playback from rankings')
+      // Exit without the normal shutdown handshake to check persisted checkpoints on restart.
+      app.exit(0)
+    } catch (error) {
+      console.error(error)
+      console.error(await report().catch(() => null))
+      console.error(await read("({ phase: navigator.mediaSession.playbackState, name: navigator.mediaSession.metadata?.title, time: document.querySelector('.player-bar .progress input')?.value })").catch(() => null))
+      app.exit(1)
+    }
+  })
+})
+
+await import('../dist/main/index.mjs')

@@ -5,7 +5,15 @@ import type { LikesImportProgress } from '../types/soundcloudImport'
 import { zapretChannels as zapret } from '../types/zapret'
 
 const dropListeners = new Set<(event: DropEvent) => void>()
+const visibilityListeners = new Set<(visible: boolean) => void>()
+let windowVisible: boolean | undefined
 let importing = false
+
+ipcRenderer.on(channels.windowVisibility, (_event, visible: unknown) => {
+  if (typeof visible !== 'boolean') return
+  windowVisible = visible
+  visibilityListeners.forEach(listener => listener(visible))
+})
 
 document.addEventListener('drop', async event => {
   if (!event.isTrusted || !event.dataTransfer ||
@@ -31,6 +39,27 @@ document.addEventListener('drop', async event => {
 }, true)
 
 const desktop: DesktopAPI = {
+  onWindowVisibility: listener => {
+    visibilityListeners.add(listener)
+    if (windowVisible !== undefined) listener(windowVisible)
+    return () => { visibilityListeners.delete(listener) }
+  },
+  statistics: period => ipcRenderer.invoke(channels.statistics, period),
+  recordListening: checkpoint => ipcRenderer.invoke(channels.recordListening, checkpoint),
+  resetStatistics: () => ipcRenderer.invoke(channels.resetStatistics),
+  onFlushListening: listener => {
+    ipcRenderer.once(channels.flushListening, () => {
+      void listener().finally(() => ipcRenderer.invoke(channels.listeningFlushed)).catch(() => {})
+    })
+  },
+  previewCaptionColor: color => ipcRenderer.invoke(channels.previewCaptionColor, color),
+  customThemes: () => ipcRenderer.invoke(channels.customThemes),
+  stageThemeImage: (bytes, pixels) => ipcRenderer.invoke(channels.stageThemeImage, bytes, pixels),
+  saveCustomTheme: (id, draft) => ipcRenderer.invoke(channels.saveCustomTheme, id, draft),
+  duplicateCustomTheme: (id, name) => ipcRenderer.invoke(channels.duplicateCustomTheme, id, name),
+  importCustomTheme: () => ipcRenderer.invoke(channels.importCustomTheme),
+  exportCustomTheme: id => ipcRenderer.invoke(channels.exportCustomTheme, id),
+  deleteCustomTheme: id => ipcRenderer.invoke(channels.deleteCustomTheme, id),
   zapret: {
     snapshot: () => ipcRenderer.invoke(zapret.snapshot),
     chooseFolder: () => ipcRenderer.invoke(zapret.chooseFolder),
@@ -50,6 +79,10 @@ const desktop: DesktopAPI = {
   importSoundCloud: (link, sounds) => ipcRenderer.invoke(channels.importSoundCloud, link, sounds),
   prepareSoundCloudPlaylist: link => ipcRenderer.invoke(channels.prepareSoundCloudPlaylist, link),
   saveSoundCloudPlaylist: (token, batch) => ipcRenderer.invoke(channels.saveSoundCloudPlaylist, token, batch),
+  playlistImportReport: playlistId => ipcRenderer.invoke(channels.playlistImportReport, playlistId),
+  openSkippedPlaylistTrack: (playlistId, entryId) => ipcRenderer.invoke(channels.openSkippedPlaylistTrack, playlistId, entryId),
+  preparePlaylistRetry: (playlistId, entryId) => ipcRenderer.invoke(channels.preparePlaylistRetry, playlistId, entryId),
+  savePlaylistRetry: (token, batch) => ipcRenderer.invoke(channels.savePlaylistRetry, token, batch),
   importSoundCloudLikes: request => ipcRenderer.invoke(channels.importSoundCloudLikes, request),
   cancelSoundCloudLikes: id => ipcRenderer.invoke(channels.cancelSoundCloudLikes, id),
   onSoundCloudLikesProgress: (id, callback) => {
@@ -61,6 +94,15 @@ const desktop: DesktopAPI = {
   },
   search: request => ipcRenderer.invoke(channels.search, request),
   cancelSearch: id => ipcRenderer.invoke(channels.cancelSearch, id),
+  startWave: (id, seed) => ipcRenderer.invoke(channels.startWave, id, seed ?? null),
+  fillWave: request => ipcRenderer.invoke(channels.fillWave, request),
+  stopWave: id => ipcRenderer.invoke(channels.stopWave, id),
+  waveDisliked: track => ipcRenderer.invoke(channels.waveDisliked, track),
+  waveDislike: (track, disliked) => ipcRenderer.invoke(channels.waveDislike, track, disliked),
+  resetWaveProfile: () => ipcRenderer.invoke(channels.resetWaveProfile),
+  onWaveChanged: listener => { ipcRenderer.on(channels.waveChanged, () => listener()) },
+  wavePreferences: () => ipcRenderer.invoke(channels.wavePreferences),
+  saveWaveSettings: settings => ipcRenderer.invoke(channels.saveWaveSettings, settings),
   recommendations: mode => ipcRenderer.invoke(channels.recommendations, mode),
   hideRecommendation: key => ipcRenderer.invoke(channels.hideRecommendation, key),
   recommendationPlaybackFailed: key => ipcRenderer.invoke(channels.recommendationPlaybackFailed, key),

@@ -4,7 +4,7 @@
 .zap-nav, .zap-tools, .zap-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .zap-nav { margin: 0 0 14px; }
 .zap-nav button[aria-current] { background: var(--hover); color: var(--active); box-shadow: inset 0 0 0 1px var(--accent); }
-.zap-section { padding: 16px; border: 1px solid var(--line); min-width: 0; animation: playlist-backdrop-in var(--motion-fast) var(--ease-out) both; }
+.zap-section { padding: 16px; border: 1px solid var(--line); min-width: 0; }
 .zap-section dl { margin: 4px 0 12px; }
 .zap-overview { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(195px,100%),1fr)); gap: 6px; }
 .zap-fact { display: grid; grid-template-columns: minmax(110px, .8fr) minmax(90px,1.2fr); gap: 12px; padding: 7px 0; align-items: start; }
@@ -23,7 +23,7 @@
 .zap-footer { justify-content: space-between; margin-top: 9px; }
 .zap-field { display: grid; gap: 6px; font-size: 12px; margin: 12px 0 6px; }
 .zap-section input[role=switch] { appearance: none; display: inline-grid; align-items: center; width: 31px; height: 18px; padding: 2px; flex: none; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); cursor: pointer; }
-.zap-section input[role=switch]::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: transform var(--motion-fast); }
+.zap-section input[role=switch]::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: transform var(--motion-control) var(--motion-easing); }
 .zap-section input[role=switch]:checked { background: var(--accent); }
 .zap-section input[role=switch]:checked::before { transform: translateX(12px); background: var(--bg); }
 .zap-details { border-top: 1px solid var(--line); margin: 10px 0; padding-top: 9px; }
@@ -37,5 +37,4 @@
 .zap-dialog { position: fixed; margin: auto; width: min(540px,92vw); max-height: 80vh; overflow: auto; padding: 18px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); background: var(--dialog); }
 .zap-dialog::backdrop { background: color-mix(in srgb, var(--backdrop) 76%, transparent); }
 .zap-dialog > p, .zap-tools { margin-block: 10px; }
-@media (prefers-reduced-motion: reduce) { .zap-section { animation: none; } }
 :root[data-animations=false] .zap-section { animation: none; }

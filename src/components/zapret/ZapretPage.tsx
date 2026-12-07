@@ -1,3 +1,4 @@
+import { motion } from '../../renderer/MotionController'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, ArrowLeft, ClipboardList, Download, FolderOpen, Gauge, Layers, RefreshCw, RotateCcw, Server, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import type { DiagnosticReport, ZapretSnapshot } from '../../types/zapret'
@@ -26,9 +27,10 @@ const levelName = { error: 'Ошибка', warning: 'Предупреждени�
 
 function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const dismiss = () => motion.closeDialog(ref.current, close)
   useEffect(() => { const el = ref.current!; el.showModal(); return () => el.close() }, [])
-  return <dialog ref={ref} className="zap-dialog" aria-labelledby="zap-modal-title" onCancel={e => { e.preventDefault(); close() }}>
-    <header><h2 id="zap-modal-title">{title}</h2><IconButton icon={X} label="Закрыть" onClick={close}/></header>{children}
+  return <dialog ref={ref} className="zap-dialog" aria-labelledby="zap-modal-title" onCancel={e => { e.preventDefault(); dismiss() }}>
+    <header><h2 id="zap-modal-title">{title}</h2><IconButton icon={X} label="Закрыть" onClick={dismiss}/></header>{children}
   </dialog>
 }
 function Overview({ data }: { data: ZapretSnapshot }) {

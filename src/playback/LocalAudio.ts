@@ -1,11 +1,12 @@
 import type { TrackKey } from '../types/track'
+import type { PlaybackRate } from '../types/playbackSpeed'
 import type { PlaybackAdapter, PlaybackEvent } from './PlaybackAdapter'
 
 export class LocalAudio implements PlaybackAdapter {
   readonly element = document.createElement('audio')
   private request = 0
 
-  constructor(emit: (event: PlaybackEvent) => void) {
+  constructor(private readonly emit: (event: PlaybackEvent) => void) {
     this.element.hidden = true
     this.element.preload = 'metadata'
     this.element.id = 'lumen-local-audio'
@@ -13,7 +14,7 @@ export class LocalAudio implements PlaybackAdapter {
     const audio = this.element
     for (const name of ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked']) {
       audio.addEventListener(name, () => {
-        if (Number.isFinite(audio.duration)) emit({ type: 'time', position: audio.currentTime * 1000, duration: audio.duration * 1000 })
+        this.sample(name === 'timeupdate' && !audio.seeking && (!audio.paused || audio.ended), name === 'seeked')
       })
     }
     audio.onplaying = () => emit({ type: 'playing' })
@@ -21,6 +22,22 @@ export class LocalAudio implements PlaybackAdapter {
     audio.onwaiting = () => { if (!audio.paused) emit({ type: 'buffering' }) }
     audio.onended = () => emit({ type: 'ended' })
     audio.onerror = () => emit({ type: 'error', message: 'Не удалось прочитать или декодировать аудио.' })
+  }
+
+  private sample(playing: boolean, seeked = false) {
+    const audio = this.element
+    if (Number.isFinite(audio.duration)) this.emit({
+      type: 'time', position: audio.currentTime * 1000, duration: audio.duration * 1000,
+      ...(playing ? {} : { sample: false }), ...(seeked ? { discontinuity: true } : {}),
+    })
+  }
+
+  setSpeed(rate: PlaybackRate, preservePitch: boolean): void {
+    const audio = this.element
+    if (audio.playbackRate !== rate && !audio.paused && !audio.seeking) this.sample(true)
+    audio.defaultPlaybackRate = rate
+    audio.playbackRate = rate
+    if ('preservesPitch' in audio) audio.preservesPitch = preservePitch
   }
 
   async play(track: TrackKey, positionMs = 0): Promise<void> {

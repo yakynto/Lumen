@@ -7,7 +7,7 @@ import { trackKey, type TrackKey } from '../types/track'
 interface State {
   status: StartupStatus | null
   busy: boolean
-  message: string
+  message: string | { text: string; skippedPlaylistId: number }
   library: LibrarySnapshot
   progress: ImportProgress | null
   cancelling: boolean
@@ -76,6 +76,10 @@ export const useLibrary = create<State>((set, get) => ({
     try {
       const result = await window.lumen.updateLibrary(action)
       const library = preserveMissing(result.library, get().library)
+      if (result.removedLocal !== undefined) {
+        set({ library, message: t('Удалено из медиатеки: {tracks}', { tracks: countLabel(result.removedLocal) }) })
+        return result.removedLocal
+      }
       if (action.kind === 'removeFavorites' && result.removedFavorites !== undefined) {
         set({ library, message: result.removedFavorites > 0
           ? t('Убрано из любимых: {tracks}', { tracks: countLabel(result.removedFavorites) })

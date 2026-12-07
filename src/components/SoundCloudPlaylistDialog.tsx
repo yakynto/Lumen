@@ -1,9 +1,9 @@
+import { motion } from '../renderer/MotionController'
 import { useEffect, useRef, useState } from 'react'
 import { CloudDownload, LoaderCircle } from 'lucide-react'
 import { profileLink } from '../providers/soundcloud/links'
 import { t } from '../renderer/language'
-import { useLibrary } from '../store/useLibrary'
-import { playlistImportMessage, useSoundCloudImport } from '../store/useSoundCloudImport'
+import { notifyPlaylistImport, playlistImportMessage, useSoundCloudImport } from '../store/useSoundCloudImport'
 import type { LikesImportProgress, PlaylistImportProgress } from '../types/soundcloudImport'
 
 export function SoundCloudPlaylistDialog({ close, open, refresh }: {
@@ -28,7 +28,7 @@ export function SoundCloudPlaylistDialog({ close, open, refresh }: {
   function dismiss() {
     if (committing.current) return
     request.current?.abort()
-    close()
+    motion.closeDialog(dialog.current, close)
   }
 
   async function submit() {
@@ -47,7 +47,7 @@ export function SoundCloudPlaylistDialog({ close, open, refresh }: {
     committing.current = false
     setStage('idle')
     if (result.status === 'imported' || result.status === 'existing' || result.status === 'updated') {
-      useLibrary.setState({ message: playlistImportMessage(result, !!profile) })
+      notifyPlaylistImport(result, !!profile)
       close()
       open?.(result.playlistId)
     } else if (result.status !== 'cancelled') setError(playlistImportMessage(result, !!profile))

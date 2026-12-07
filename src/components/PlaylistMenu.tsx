@@ -1,17 +1,21 @@
+import { motion } from '../renderer/MotionController'
 import { useEffect, useId, useRef, useState } from 'react'
-import { Heart, MoreHorizontal } from 'lucide-react'
+import { AudioLines, Heart, ListMusic, MoreHorizontal } from 'lucide-react'
 import { t } from '../renderer/language'
 import { useLibrary } from '../store/useLibrary'
 import type { Playlist } from '../types/library'
 import { trackKey } from '../types/track'
 import { menuPlacement } from './TrackList'
+import { PlaylistImportReportDialog } from './PlaylistImportReportDialog'
 import { IconButton } from './ui'
+import { startWave } from '../store/usePlayback'
 
 export function PlaylistMenu({ playlist }: { playlist: Playlist }) {
   const menu = useRef<HTMLDivElement>(null)
   const menuId = useId()
   const [expanded, setExpanded] = useState(false)
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState(0)
+  const [reportOpen, setReportOpen] = useState(0)
   const label = t('Добавить все треки в любимые')
   useEffect(() => {
     if (!expanded) return
@@ -35,16 +39,25 @@ export function PlaylistMenu({ playlist }: { playlist: Playlist }) {
     <div id={menuId} ref={menu} popover="auto" className="track-menu playlist-menu-popover" role="group"
       aria-label={t('Действия с плейлистом «{name}»', { name: playlist.name })}
       onToggle={event => setExpanded(event.newState === 'open')}>
-      <button type="button" autoFocus onClick={() => { menu.current?.hidePopover(); setConfirm(true) }}>
+      <button type="button" autoFocus onClick={() => { menu.current?.hidePopover(); setConfirm(previous => previous + 1) }}>
         <Heart size={15} aria-hidden="true" />{label}
       </button>
+      <button type="button" disabled={!playlist.tracks.length} onClick={() => {
+        menu.current?.hidePopover()
+        startWave({ kind: 'playlist', id: playlist.id }, playlist.name)
+      }}><AudioLines size={15} aria-hidden="true" />{t('Запустить волну по плейлисту')}</button>
+      {playlist.hasImportReport && <button type="button" onClick={() => { menu.current?.hidePopover(); setReportOpen(previous => previous + 1) }}>
+        <ListMusic size={15} aria-hidden="true" />{t('Отчёт об импорте')}
+      </button>}
     </div>
-    {confirm && <FavoritePlaylistDialog playlist={playlist} close={() => setConfirm(false)} />}
+    {confirm > 0 && <FavoritePlaylistDialog key={confirm} playlist={playlist} close={() => setConfirm(0)} />}
+    {reportOpen > 0 && <PlaylistImportReportDialog key={'report-' + reportOpen} playlistId={playlist.id} close={() => setReportOpen(0)} />}
   </>
 }
 
 function FavoritePlaylistDialog({ playlist, close }: { playlist: Playlist; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const dismiss = () => motion.closeDialog(dialog.current, close)
   const inFlight = useRef(false)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -68,7 +81,7 @@ function FavoritePlaylistDialog({ playlist, close }: { playlist: Playlist; close
     setFailed(false)
     const id = await update({ kind: 'favoritePlaylist', id: playlist.id })
     if (id !== undefined) {
-      close()
+      dismiss()
       return
     }
     inFlight.current = false
@@ -77,7 +90,7 @@ function FavoritePlaylistDialog({ playlist, close }: { playlist: Playlist; close
   }
 
   return <dialog ref={dialog} className="playlist-favorite-dialog" aria-labelledby="playlist-favorite-heading"
-    onCancel={event => { event.preventDefault(); if (!inFlight.current) close() }}>
+    onCancel={event => { event.preventDefault(); if (!inFlight.current) dismiss() }}>
     <form onSubmit={event => { event.preventDefault(); void add() }} aria-busy={pending}>
       <h2 id="playlist-favorite-heading"><Heart size={19} aria-hidden="true" />{t('Добавить все треки в любимые?')}</h2>
       <p className="playlist-favorite-name">{playlist.name}</p>
@@ -89,7 +102,7 @@ function FavoritePlaylistDialog({ playlist, close }: { playlist: Playlist; close
       {remaining === 0 && <p role="status">{t(total ? 'Все треки плейлиста уже в любимых.' : 'В плейлисте пока нет треков.')}</p>}
       {failed && <p role="alert">{t('Не удалось сохранить изменения.')}</p>}
       <div className="playlist-import-actions">
-        <button type="button" className="button" onClick={close} disabled={pending} autoFocus>{t('Отмена')}</button>
+        <button type="button" className="button" onClick={dismiss} disabled={pending} autoFocus>{t('Отмена')}</button>
         <button type="submit" className="button primary" disabled={pending || remaining === 0}>
           {t(pending ? 'Добавление…' : 'Добавить')}
         </button>

@@ -1,17 +1,21 @@
 import { countLabel, locale, t } from '../renderer/language'
-import { useEffect, useRef, useState } from 'react'
-import { FolderOpen, History, ImagePlus, ListChecks, ListEnd, ListMusic, ListPlus, Pencil, Play, RefreshCw, Shuffle, Trash2, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { FolderOpen, History, ImagePlus, LayoutGrid, List, ListChecks, ListEnd, ListMusic, ListPlus, Music2, Pencil, Play, RefreshCw, Shuffle, Trash2, X } from 'lucide-react'
 import { profileLink } from '../providers/soundcloud/links'
 import { canPlay, playback } from '../store/usePlayback'
 import { useLibrary } from '../store/useLibrary'
-import type { LibrarySnapshot, LibraryTrack, Playlist } from '../types/library'
+import { usePreferences } from '../store/preferences'
+import { favoritesSorts, type AppSettings } from '../types/settings'
+import type { HistoryEntry, LibrarySnapshot, LibraryTrack, Playlist } from '../types/library'
 import { trackKey } from '../types/track'
 import { PageHeader } from './LibraryPages'
 import { AddToPlaylistsDialog } from './AddToPlaylistsDialog'
 import { PlaylistMenu } from './PlaylistMenu'
+import { SearchTrackList } from './SearchTrackList'
 import { SoundCloudPlaylistDialog } from './SoundCloudPlaylistDialog'
 import { TrackList, TrackMenu, type TrackActions } from './TrackList'
 import { artistName, Cover, Empty, IconButton, SearchBox } from './ui'
+import { useTrackSelection } from './useTrackSelection'
 
 type TrackPageProps = { tracks: LibraryTrack[]; actions: TrackActions; selected: string | null }
 const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
@@ -20,20 +24,34 @@ const matches = (track: LibraryTrack, query: string) =>
 
 export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
   const update = useLibrary(state => state.update)
+  const view = usePreferences(state => state.favoritesView)
+  const save = usePreferences(state => state.save)
   const [query, setQuery] = useState('')
-  const [sort, setSort] = useState('recent')
-  const [choosing, setChoosing] = useState(false)
-  const [checked, setChecked] = useState<Set<string>>(() => new Set())
+  const sort = usePreferences(state => state.favoritesSort)
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState(false)
-  const anchor = useRef<string | null>(null)
-  const selectButton = useRef<HTMLButtonElement>(null)
   const favorites = tracks.filter(track => track.favorite)
+  if (sort === 'recent' || sort === 'oldest') {
+    const direction = sort === 'recent' ? -1 : 1
+    favorites.sort((a, b) => {
+      if (a.likedAt === null || b.likedAt === null) {
+        return Number(a.likedAt === null) - Number(b.likedAt === null) || collator.compare(a.title, b.title)
+      }
+      return direction * (a.likedAt - b.likedAt || (a.likeOrder ?? 0) - (b.likeOrder ?? 0)) ||
+        collator.compare(a.title, b.title)
+    })
+  }
   if (sort === 'title') favorites.sort((a, b) => collator.compare(a.title, b.title))
   if (sort === 'artist') favorites.sort((a, b) => collator.compare(artistName(a), artistName(b)) || collator.compare(a.title, b.title))
   if (sort === 'duration') favorites.sort((a, b) => (a.durationMs ?? Infinity) - (b.durationMs ?? Infinity))
   const rows = favorites.filter(track => matches(track, query))
-  const chosen = favorites.filter(track => checked.has(trackKey(track)))
+  const { selection, chosen, selectButton, selectAll, clearSelection, exitSelection, toggleSelection } = useTrackSelection(favorites, rows)
+  const empty = favorites.length ? t("Треки не найдены") : t("Здесь появятся отмеченные треки")
+
+  function changeView(next: AppSettings['favoritesView']) {
+    if (view === next) return
+    void save({ favoritesView: next }).catch(() => useLibrary.setState({ message: t('Не удалось сохранить изменения.') }))
+  }
 
   async function removeChosen() {
     if (removing || !chosen.length || !window.confirm(t('Убрать из любимых: {tracks}? Треки останутся в медиатеке и плейлистах.', {
@@ -45,66 +63,31 @@ export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
     if (removed !== undefined) exitSelection()
   }
 
-  function exitSelection() {
-    setChoosing(false)
-    setChecked(new Set())
-    anchor.current = null
-    requestAnimationFrame(() => selectButton.current?.focus({ preventScroll: true }))
-  }
-
-  function selectAll() {
-    setChoosing(true)
-    setChecked(new Set(favorites.map(trackKey)))
-    anchor.current = null
-  }
-
-  function choose(key: string, range: boolean) {
-    const start = range ? rows.findIndex(track => trackKey(track) === anchor.current) : -1
-    const end = rows.findIndex(track => trackKey(track) === key)
-    setChoosing(true)
-    if (start >= 0 && end >= 0) {
-      const keys = rows.slice(Math.min(start, end), Math.max(start, end) + 1).map(trackKey)
-      setChecked(previous => new Set([...previous, ...keys]))
-    } else {
-      anchor.current = key
-      setChecked(previous => {
-        const next = new Set(previous)
-        if (!range && next.has(key)) next.delete(key)
-        else next.add(key)
-        return next
-      })
-    }
-  }
-
-  useEffect(() => {
-    function handleKey(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || selectButton.current?.closest('[inert]') ||
-          document.querySelector('dialog[open]')) return
-      if (choosing && event.key === 'Escape') {
-        event.preventDefault()
-        exitSelection()
-      } else if (favorites.length && event.ctrlKey && !event.altKey && !event.shiftKey &&
-          (event.code === 'KeyA' || event.key.toLowerCase() === 'a') &&
-          !(event.target instanceof HTMLElement && (event.target.isContentEditable ||
-            event.target.closest('input:not([type="checkbox"]), textarea, select')))) {
-        event.preventDefault()
-        selectAll()
-      }
-    }
-    document.addEventListener('keydown', handleKey)
-    return () => document.removeEventListener('keydown', handleKey)
-  })
 
   return <>
     <PageHeader title={t("Любимые треки")}>{countLabel(favorites.length)}{t(" · В медиатеке Lumen")}</PageHeader>
     <div className="toolbar">
       <SearchBox value={query} onChange={setQuery} label={t("Поиск в любимых")} />
-      <select className="select" aria-label={t("Сортировка любимых")} value={sort} onChange={event => setSort(event.currentTarget.value)}>
-        <option value="recent">{t("Сначала новые в медиатеке")}</option><option value="title">{t("По названию")}</option>
+      <select className="select" aria-label={t("Сортировка любимых")} value={sort} onChange={event => {
+        const next = favoritesSorts.find(sort => sort === event.currentTarget.value)
+        if (next && next !== sort) {
+          void save({ favoritesSort: next }).catch(() => useLibrary.setState({ message: t('Не удалось сохранить изменения.') }))
+        }
+      }}>
+        <option value="recent">{t("Сначала недавно лайкнутые")}</option>
+        <option value="oldest">{t("Сначала давно лайкнутые")}</option><option value="title">{t("По названию")}</option>
         <option value="artist">{t("По исполнителю")}</option><option value="duration">{t("По длительности")}</option>
       </select>
-      <button ref={selectButton} type="button" className="button" aria-pressed={choosing} disabled={!favorites.length && !choosing}
-        onClick={() => choosing ? exitSelection() : setChoosing(true)}><ListChecks size={15} />{t('Выбрать треки')}</button>
+      <button ref={selectButton} type="button" className="button" aria-pressed={selection.active} disabled={!favorites.length && !selection.active}
+        onClick={toggleSelection}><ListChecks size={15} />{t('Выбрать треки')}</button>
+      <div className="favorite-view-switch" role="group" aria-label={t('Вид любимых треков')}>
+        <button type="button" className="button" aria-pressed={view === 'list'} onClick={() => changeView('list')}>
+          <List size={15} aria-hidden="true" />{t('Список')}
+        </button>
+        <button type="button" className="button" aria-pressed={view === 'grid'} onClick={() => changeView('grid')}>
+          <LayoutGrid size={15} aria-hidden="true" />{t('Сетка')}
+        </button>
+      </div>
     </div>
     {chosen.length > 0 && <div className="toolbar favorite-selection-bar">
       <span role="status">{t('Выбрано: {tracks}', { tracks: countLabel(chosen.length) })}</span>
@@ -117,17 +100,15 @@ export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
       <button type="button" className="button" disabled={chosen.length === favorites.length} onClick={selectAll}>
         {t('Выбрать все')}
       </button>
-      <button type="button" className="button" onClick={() => {
-        setChecked(new Set())
-        anchor.current = null
-        selectButton.current?.focus({ preventScroll: true })
-      }}>
+      <button type="button" className="button" onClick={clearSelection}>
         {t('Снять выделение')}
       </button>
     </div>}
-    <TrackList tracks={rows} actions={actions} selected={selected}
-      selection={{ active: choosing, keys: checked, choose }}
-      empty={favorites.length ? t("Треки не найдены") : t("Здесь появятся отмеченные треки")} />
+    {view === 'list' ? <TrackList tracks={rows} actions={actions} selected={selected} selection={selection} empty={empty} showFavorite />
+      : rows.length ? <div className="favorites-grid">
+        <SearchTrackList tracks={rows} actions={actions} selected={selected} selection={selection}
+          layout="covers" label={t('Любимые треки')} loading={false} />
+      </div> : <Empty icon={Music2} title={empty} />}
     {adding && <AddToPlaylistsDialog tracks={chosen} playlists={actions.playlists} close={() => setAdding(false)}
       complete={() => { setAdding(false); exitSelection() }} />}
   </>
@@ -223,22 +204,25 @@ export function PlaylistPage({ playlist, tracks, actions, selected, close }: Tra
   </section>
 }
 
-export function ListeningHistoryPage({ library, actions }: { library: LibrarySnapshot; actions: TrackActions }) {
+export function ListeningHistory({ library, entries, actions }: {
+  library: LibrarySnapshot; entries: HistoryEntry[]; actions: TrackActions
+}) {
   const date = new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' })
   const [visible, setVisible] = useState(60)
   const update = useLibrary(state => state.update)
-  const tracks = new Map(library.tracks.map(track => [trackKey(track), track]))
-  return <>
-    <PageHeader title={t("История")} actions={<>
+  const tracks = useMemo(() => new Map(library.tracks.map(track => [trackKey(track), track])), [library.tracks])
+  return <section className="statistics-card statistics-history" aria-labelledby="statistics-history-heading">
+    <h2 id="statistics-history-heading" tabIndex={-1}>{t("История прослушиваний")}</h2>
+    <div className="statistics-controls statistics-history-controls">
       <label className="history-toggle"><input type="checkbox" checked={library.historyEnabled} onChange={event => {
         void update({ kind: 'historyEnabled', value: event.currentTarget.checked })
       }} />{t("Записывать прослушивания")}</label>
       <button type="button" className="button" disabled={!library.history.length} onClick={() => {
         if (window.confirm(t("Очистить всю историю прослушивания Lumen?"))) void update({ kind: 'clearHistory' })
       }}><Trash2 size={15} />{t("Очистить историю")}</button>
-    </>} />
-    {library.history.length ? <div className="track-list" aria-label={t("Прослушивания")}>
-      {library.history.slice(0, visible).map(entry => {
+    </div>
+    {entries.length ? <div className="track-list statistics-history-list" tabIndex={0} role="region" aria-label={t("Прослушивания")}>
+      {entries.slice(0, visible).map(entry => {
         const track = tracks.get(trackKey(entry.track))
         if (!track) return null
         return <div className="track-row history-row" key={entry.id}>
@@ -253,9 +237,9 @@ export function ListeningHistoryPage({ library, actions }: { library: LibrarySna
             onClick={() => { void update({ kind: 'removeHistory', id: entry.id }) }} />
         </div>
       })}
-      {library.history.length > visible && <button className="button show-more" onClick={() => setVisible(visible + 60)}>{t("Показать ещё")}</button>}
-    </div> : <Empty icon={History} title={t("История пока пуста")} />}
-  </>
+      {entries.length > visible && <button className="button show-more" onClick={() => setVisible(visible + 60)}>{t("Показать ещё")}</button>}
+    </div> : <Empty icon={History} title={library.history.length ? t("За этот период записей нет") : t("История пока пуста")} />}
+  </section>
 }
 
 export function ImportFolders({ disabled = false }: { disabled?: boolean }) {

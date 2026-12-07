@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, session, shell, Tray } from 'electron'
-import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
+import { lstat, open, readFile, realpath, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { extname, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -29,18 +29,28 @@ import { publicLink } from '../providers/soundcloud/links'
 import { desktopStatus } from '../services/desktopStatus'
 import { channels, type ImportResult } from '../types/desktop'
 import { chartLinks } from '../types/recommendations'
-import type { BatchImportResult } from '../types/library'
+import type { BatchImportResult, LibraryAction } from '../types/library'
 import type { Track } from '../types/track'
 import { defaults, settingsWith, type AppSettings } from '../types/settings'
 import { ThemeManager } from '../themes/ThemeManager'
+import { ThemeRegistry } from '../themes/ThemeRegistry'
+import { themeColor } from '../types/customTheme'
+import { CustomThemes, themeArchiveLimit } from './CustomThemes'
 import { importAudio } from '../services/importAudio'
 import { localTrackKey, parseDropPaths, parseLibraryAction, parseTrackKey, positiveId } from './libraryRequests'
 import { currentIdentity, openLocalFile } from '../services/localFile'
 import { audioTrackId, serveAudio } from './audioProtocol'
+import { StatisticsJournal } from '../library/StatisticsJournal'
+import { parseListeningCheckpoint, parseStatisticsPeriod, StatisticsReader } from './statisticsRequests'
 import { artworkHash, assertRequest, assetPath, csp, entryURL, widgetCsp } from './security'
 import { registerZapret } from './zapretIPC'
 import { ZapretManager } from '../zapret/ZapretManager'
 import { zapretChannels } from '../types/zapret'
+import { WaveProfileStore } from '../wave/WaveProfile'
+import { WaveService } from '../wave/WaveService'
+import { WaveFeedback } from '../wave/WaveFeedback'
+import { parseWaveRequest, parseWaveSeed, parseWaveSettings } from './waveRequests'
+import { waveDirection } from '../wave/WaveDirection'
 
 app.setName('Lumen')
 protocol.registerSchemesAsPrivileged([{ scheme: 'lumen', privileges: {
@@ -85,9 +95,15 @@ async function directory(path: string): Promise<string | null> {
 
 async function start(): Promise<void> {
   const root = fileURLToPath(new URL('../renderer/', import.meta.url))
-  const db = openDatabase(join(app.getPath('userData'), 'library.sqlite'))
+  const libraryPath = join(app.getPath('userData'), 'library.sqlite')
+  const db = openDatabase(libraryPath)
+  db.exec('PRAGMA journal_mode=WAL')
   database = db
   const library = new TrackLibrary(db)
+  const statistics = new StatisticsJournal(db, library)
+  const statisticsReader = new StatisticsReader(libraryPath)
+  const customThemes = new CustomThemes(db, join(app.getPath('userData'), 'theme-images'))
+  ThemeRegistry.replaceCustom(customThemes.list())
   const stored = db.prepare('SELECT value FROM app_preferences WHERE id=1').get()
   let hasSettings = Boolean(stored)
   let settings = stored ? settingsWith(defaults, JSON.parse(String(stored.value))) : defaults
@@ -114,6 +130,10 @@ async function start(): Promise<void> {
     const id = audioTrackId(request.url)
     if (id) return enabled('local') ? serveAudio(request, id, library) : new Response(null, { status: 404 })
     if (request.method !== 'GET') return new Response(null, { status: 405 })
+    if (request.url.startsWith('lumen://app/theme-image/')) {
+      const bytes = await customThemes.image(request.url)
+      return bytes ? respond(bytes, 'image/jpeg') : new Response(null, { status: 404 })
+    }
     if (request.url === 'lumen://app/startup-theme.css') {
       const response = respond(ThemeManager.startupCss(settings), 'text/css')
       response.headers.set('Cache-Control', 'no-store')
@@ -157,12 +177,15 @@ async function start(): Promise<void> {
     () => process.env.LUMEN_SOUNDCLOUD_ACCESS_TOKEN)
   let activeLikes: { id: string; controller: AbortController } | undefined
   const soundCloudAvailable = soundCloudAvailability(recommendationCache, request)
+  const chartPlayable = chartPlaybackAvailability(recommendationCache, soundCloudAvailable)
+  const playable = (id: string) => providerIds.has(id) && enabled(id) && providers.get(id).capabilities.playback
+  const catalogs = () => providers.list().filter(provider => playable(provider.id) &&
+    provider.capabilities.search && provider.searchScope === 'catalog').map(provider => provider.id)
   const recommendations = new RecommendationService(recommendationCache, audioAnalysis, new RegionalTrendingService(request), {
     tracks: () => library.tracks(), chartProvider: 'soundcloud',
-    chartPlayable: chartPlaybackAvailability(recommendationCache, soundCloudAvailable),
-    providers: () => providers.list().filter(provider => enabled(provider.id) && provider.capabilities.playback).map(provider => provider.id),
-    catalogs: () => providers.list().filter(provider => enabled(provider.id) && provider.capabilities.playback &&
-      provider.capabilities.search && provider.searchScope === 'catalog').map(provider => provider.id),
+    chartPlayable,
+    providers: () => providers.list().filter(provider => playable(provider.id)).map(provider => provider.id),
+    catalogs,
     search: (query, ids, signal) => search.search(query, ids.filter(enabled).map(providerId => ({ providerId, cursor: null })), signal),
     available: async (track, signal) => {
       if (!enabled(track.providerId)) return false
@@ -170,6 +193,23 @@ async function start(): Promise<void> {
       try { return !!await providers.get(track.providerId).mediaSource?.resolve(track) } catch { return false }
     },
   })
+  const waveFeedback = new WaveFeedback(db)
+  const savedWave = db.prepare('SELECT value FROM wave_settings WHERE id=1').get()
+  const wave = new WaveService({
+    library: () => ({ tracks: library.tracks(), historyEnabled: library.historyEnabled() }),
+    playable, catalogs,
+    recommendations: () => recommendations.cachedTracks(),
+    search: (query, targets, signal) => search.search(query, targets.filter(target => playable(target.providerId)), signal),
+    available: async (track, signal) => {
+      if (!playable(track.providerId)) return false
+      if (track.providerId === 'soundcloud') return await chartPlayable(track, signal) === 'playable'
+      return !!await providers.get(track.providerId).mediaSource?.resolve(track)
+    },
+    retain: tracks => {
+      const catalog = tracks.filter(track => track.providerId === 'soundcloud')
+      if (catalog.length) library.retainCatalogTracks(catalog)
+    },
+  }, new WaveProfileStore(db), waveFeedback, savedWave ? parseWaveSettings(JSON.parse(String(savedWave.value))) : undefined)
   // The renderer can retain an ID it received, never supply a URL or catalog metadata.
   const catalogResults = new Map<string, Track>()
   function catalogTrack(id: string): Track {
@@ -186,20 +226,28 @@ async function start(): Promise<void> {
     while (catalogResults.size > 5000) catalogResults.delete(catalogResults.keys().next().value!)
   }
 
-  const chrome = (tokens: ReturnType<typeof ThemeManager.resolve>['tokens']) => ({
-    color: tokens.titlebar, symbolColor: tokens.text, height: 38,
+  const chrome = (symbolColor: string) => ({
+    color: '#00000000', symbolColor, height: 38,
   })
   const initialTheme = ThemeManager.resolve(settings).tokens
   const window = new BrowserWindow({
     width: 1320, height: 820, minWidth: 680, minHeight: 540, show: false,
     title: 'Lumen', backgroundColor: initialTheme.bg, autoHideMenuBar: true,
-    titleBarStyle: 'hidden', titleBarOverlay: chrome(initialTheme),
+    titleBarStyle: 'hidden', titleBarOverlay: chrome(initialTheme.text),
     webPreferences: {
       preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, webviewTag: false,
     },
   })
   mainWindow = window
+  let captionColor = initialTheme.text
+  let captionPreview: string | null = null
+  function syncCaption(savedColor: string) {
+    const color = captionPreview ?? savedColor
+    if (color === captionColor) return
+    window.setTitleBarOverlay(chrome(color))
+    captionColor = color
+  }
   let tray: Tray | undefined
   let autoTimer: ReturnType<typeof setTimeout> | undefined
   function showWindow() {
@@ -228,7 +276,7 @@ async function start(): Promise<void> {
   function setLogin(value: boolean) {
     if (systemLogin) app.setLoginItemSettings({ openAtLogin: value, name: 'app.lumen.desktop', path: process.execPath })
   }
-  function commitSettings(next: AppSettings) {
+  function commitSettings(next: AppSettings, themeChanged = false) {
     if (settings.login !== next.login) setLogin(next.login)
     const disabledChanged = settings.disabledProviders.join(',') !== next.disabledProviders.join(',')
     const stopScan = settings.autoScan && (!next.autoScan || next.disabledProviders.includes('local'))
@@ -236,29 +284,60 @@ async function start(): Promise<void> {
       settings.disabledProviders.includes('local') !== next.disabledProviders.includes('local')
     db.prepare(`INSERT INTO app_preferences(id,value) VALUES(1,?)
       ON CONFLICT(id) DO UPDATE SET value=excluded.value`).run(JSON.stringify(next))
-    if (settings.theme !== next.theme || settings.background !== next.background) {
+    if (themeChanged || settings.theme !== next.theme || settings.background !== next.background) {
       const tokens = ThemeManager.resolve(next).tokens
       window.setBackgroundColor(tokens.bg)
-      window.setTitleBarOverlay(chrome(tokens))
+      syncCaption(tokens.text)
     }
     settings = next
     hasSettings = true
     window.webContents.setZoomFactor(settings.scale / 100)
     syncTray()
-    if (disabledChanged) activeSearch?.controller.abort()
+    if (disabledChanged) {
+      activeSearch?.controller.abort()
+      wave.resetSources()
+    }
     if (!enabled('soundcloud')) activeLikes?.controller.abort()
     if (stopScan && autoRunning) activeImport?.abort()
     if (scanningChanged) scheduleScan(1200)
     return settings
   }
   window.webContents.setZoomFactor(settings.scale / 100)
-  window.webContents.on('did-finish-load', () => window.webContents.setZoomFactor(settings.scale / 100))
+  let windowVisible = false
+  const publishVisibility = (visible: boolean) => {
+    windowVisible = visible
+    if (!window.isDestroyed()) window.webContents.send(channels.windowVisibility, visible)
+  }
+  window.webContents.on('did-finish-load', () => {
+    window.webContents.setZoomFactor(settings.scale / 100)
+    captionPreview = null
+    syncCaption(ThemeManager.resolve(settings).tokens.text)
+    publishVisibility(windowVisible)
+  })
   syncTray()
   window.on('minimize', () => {
+    publishVisibility(false)
     if (tray && settings.minimizeToTray) window.hide()
   })
+  window.on('hide', () => publishVisibility(false))
+  window.on('restore', () => publishVisibility(true))
+  window.on('show', () => publishVisibility(true))
+  let listeningFlushed = false
+  let listeningDeadline: ReturnType<typeof setTimeout> | undefined
+  function finishClose() {
+    if (listeningFlushed) return
+    clearTimeout(listeningDeadline)
+    listeningFlushed = true
+    if (quitting) app.quit()
+    else if (!window.isDestroyed()) window.close()
+  }
   window.on('close', event => {
-    if (!quitting && tray && settings.close === 'tray') { event.preventDefault(); window.hide() }
+    if (!quitting && tray && settings.close === 'tray') { event.preventDefault(); window.hide(); return }
+    if (listeningFlushed || window.webContents.isCrashed()) return
+    event.preventDefault()
+    if (listeningDeadline) return
+    listeningDeadline = setTimeout(finishClose, 600)
+    window.webContents.send(channels.flushListening)
   })
   window.setMenu(null)
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -278,6 +357,92 @@ async function start(): Promise<void> {
     const frame = event.senderFrame
     assertRequest(event.sender === window.webContents && frame === window.webContents.mainFrame, frame?.url, args, length)
   }
+  const waveChanged = (clear = false) => {
+    wave.invalidate(clear)
+    if (!window.isDestroyed()) window.webContents.send(channels.waveChanged)
+  }
+  const withWaveFeedback = <T>(action: LibraryAction, apply: () => T) =>
+    waveFeedback.collection(action, apply, Date.now(), wave.feedbackScope)
+  ipcMain.handle(channels.statistics, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    return statisticsReader.query(parseStatisticsPeriod(args[0]))
+  })
+  ipcMain.handle(channels.recordListening, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const checkpoint = parseListeningCheckpoint(args[0])
+    if (!providers.get(checkpoint.track.providerId).capabilities.playback) return
+    let learned = false
+    statistics.record(checkpoint, undefined, result => { learned = waveFeedback.listen(checkpoint, result) })
+    if (learned) waveChanged()
+  })
+  ipcMain.handle(channels.resetStatistics, (event, ...args: unknown[]) => {
+    validate(event, args)
+    statistics.reset()
+    waveChanged(true)
+  })
+  ipcMain.handle(channels.startWave, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    const id = positiveId(args[0])
+    const seed = parseWaveSeed(args[1])
+    if (!seed) return wave.start(id)
+    if (seed.kind === 'playlist') {
+      const members = db.prepare(`SELECT provider_id,track_id FROM playlist_tracks WHERE playlist_id=? ORDER BY position,id`).all(seed.id)
+      const stride = Math.max(1, Math.ceil(members.length / 40))
+      const samples = members.filter((_, i) => i % stride === 0)
+        .flatMap(row => library.find(String(row.provider_id), String(row.track_id)) ?? [])
+      if (!samples.length) throw new Error('Empty Wave playlist')
+      return wave.start(id, waveDirection(seed.kind, samples))
+    }
+    const key = seed.track
+    const track = key.providerId === 'soundcloud' ? catalogTrack(key.trackId) : library.find(key.providerId, key.trackId)
+    if (!track || (seed.kind === 'artist' && !(track.metadata.artistCredit || track.artist))) throw new Error('Unknown Wave seed')
+    return wave.start(id, waveDirection(seed.kind, [track]))
+  })
+  ipcMain.handle(channels.wavePreferences, (event, ...args: unknown[]) => {
+    validate(event, args)
+    return wave.preferences()
+  })
+  ipcMain.handle(channels.saveWaveSettings, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const preferences = parseWaveSettings(args[0])
+    db.prepare(`INSERT INTO wave_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value`)
+      .run(JSON.stringify(preferences))
+    wave.configure(preferences)
+    waveChanged()
+    return wave.preferences()
+  })
+  ipcMain.handle(channels.fillWave, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    return wave.next(parseWaveRequest(args[0]))
+  })
+  ipcMain.handle(channels.stopWave, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    wave.stop(positiveId(args[0]))
+  })
+  ipcMain.handle(channels.waveDisliked, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const key = parseTrackKey(args[0])
+    const track = library.find(key.providerId, key.trackId)
+    return !!track && waveFeedback.disliked(track)
+  })
+  ipcMain.handle(channels.waveDislike, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    const key = parseTrackKey(args[0])
+    const track = library.find(key.providerId, key.trackId)
+    const value = args[1]
+    if (!track || !playable(key.providerId) || typeof value !== 'boolean') throw new Error('Invalid Wave reaction')
+    waveFeedback.dislike(track, value)
+    waveChanged()
+  })
+  ipcMain.handle(channels.resetWaveProfile, (event, ...args: unknown[]) => {
+    validate(event, args)
+    waveFeedback.reset()
+    waveChanged()
+  })
+  ipcMain.handle(channels.listeningFlushed, (event, ...args: unknown[]) => {
+    validate(event, args)
+    if (listeningDeadline && !listeningFlushed) setImmediate(finishClose)
+  })
   registerZapret(window, new ZapretManager(join(app.getPath('userData'), 'zapret.sqlite'), request, async signal => {
     const result = await webSearch.searchPage('Forss', 6, null, signal)
     return { degraded: !!result.degraded, count: result.tracks.length, artwork: result.tracks.find(track => track.artwork)?.artwork ?? null }
@@ -325,6 +490,69 @@ async function start(): Promise<void> {
   ipcMain.handle(channels.settings, (event, ...args: unknown[]) => {
     validate(event, args)
     return hasSettings ? settings : null
+  })
+  ipcMain.handle(channels.previewCaptionColor, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const color = args[0]
+    if (color !== null && (typeof color !== 'string' || !themeColor.test(color))) throw new Error('Invalid caption color')
+    captionPreview = color
+    syncCaption(ThemeManager.resolve(settings).tokens.text)
+  })
+  ipcMain.handle(channels.customThemes, (event, ...args: unknown[]) => {
+    validate(event, args)
+    return customThemes.list()
+  })
+  ipcMain.handle(channels.stageThemeImage, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    return customThemes.stage(args[0], args[1])
+  })
+  ipcMain.handle(channels.saveCustomTheme, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    const theme = customThemes.save(args[0], args[1])
+    const themes = customThemes.list()
+    ThemeRegistry.replaceCustom(themes)
+    return { themes, settings: commitSettings({ ...settings, theme: theme.id }, true) }
+  })
+  ipcMain.handle(channels.duplicateCustomTheme, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    customThemes.duplicate(args[0], args[1])
+    const themes = customThemes.list()
+    ThemeRegistry.replaceCustom(themes)
+    return { themes, settings }
+  })
+  const themeFilters = [{ name: 'Lumen theme', extensions: ['lumentheme'] }]
+  ipcMain.handle(channels.exportCustomTheme, async (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const archive = await customThemes.exportArchive(args[0])
+    const result = await dialog.showSaveDialog(window, { defaultPath: 'Lumen.lumentheme', filters: themeFilters })
+    if (result.canceled || !result.filePath) return false
+    await writeFile(result.filePath, archive, 'utf8')
+    return true
+  })
+  ipcMain.handle(channels.importCustomTheme, async (event, ...args: unknown[]) => {
+    validate(event, args)
+    const result = await dialog.showOpenDialog(window, { properties: ['openFile'], filters: themeFilters })
+    if (result.canceled || !result.filePaths[0]) return null
+    const handle = await open(result.filePaths[0], 'r')
+    try {
+      const file = await handle.stat()
+      const { size } = file
+      if (!file.isFile() || size < 1 || size > themeArchiveLimit) throw new Error('Invalid theme archive size')
+      const bytes = Buffer.alloc(size)
+      const { bytesRead } = await handle.read(bytes, 0, size, 0)
+      if (bytesRead !== size || (await handle.stat()).size !== size) throw new Error('Theme archive changed while reading')
+      const theme = customThemes.importArchive(bytes.toString('utf8'))
+      const themes = customThemes.list()
+      ThemeRegistry.replaceCustom(themes)
+      return { themes, settings: commitSettings({ ...settings, theme: theme.id }, true) }
+    } finally { await handle.close() }
+  })
+  ipcMain.handle(channels.deleteCustomTheme, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    customThemes.delete(args[0])
+    const themes = customThemes.list()
+    ThemeRegistry.replaceCustom(themes)
+    return { themes, settings: settings.theme === args[0] ? commitSettings({ ...settings, theme: defaults.theme }) : settings }
   })
   ipcMain.handle(channels.updateSettings, (event, ...args: unknown[]) => {
     validate(event, args, 1)
@@ -423,10 +651,12 @@ async function start(): Promise<void> {
   window.webContents.on('did-start-navigation', event => {
     if (event.isMainFrame && !event.isSameDocument) {
       activeSearch?.controller.abort()
+      wave.stop()
       soundCloudPlaylists.reset()
       activeLikes?.controller.abort()
     }
   })
+  window.webContents.on('render-process-gone', () => wave.stop())
   ipcMain.handle(channels.library, async (event, ...args: unknown[]) => {
     validate(event, args)
     const sources = library.localSources()
@@ -476,6 +706,24 @@ async function start(): Promise<void> {
     validate(event, args, 2)
     return soundCloudPlaylists.save(args[0], args[1])
   })
+  ipcMain.handle(channels.playlistImportReport, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    return library.playlistImportReport(positiveId(args[0]))?.report ?? null
+  })
+  ipcMain.handle(channels.openSkippedPlaylistTrack, async (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    const playlistId = positiveId(args[0]), entryId = positiveId(args[1])
+    const entry = library.playlistImportReport(playlistId)?.report.skipped.find(track => track.id === entryId)
+    await shell.openExternal(publicLink(entry?.url, false))
+  })
+  ipcMain.handle(channels.preparePlaylistRetry, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    return soundCloudPlaylists.prepareRetry(positiveId(args[0]), args[1] === null ? null : positiveId(args[1]))
+  })
+  ipcMain.handle(channels.savePlaylistRetry, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    return soundCloudPlaylists.saveRetry(args[0], args[1])
+  })
   const validLikesId = (id: unknown): id is string => typeof id === 'string' &&
     /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(id)
   ipcMain.handle(channels.importSoundCloudLikes, async (event, ...args: unknown[]) => {
@@ -503,26 +751,46 @@ async function start(): Promise<void> {
   ipcMain.handle(channels.updateLibrary, (event, ...args: unknown[]) => {
     validate(event, args, 1)
     const action = parseLibraryAction(args[0])
+    if (action.kind === 'removeLocalTracks' || action.kind === 'removeAllLocalTracks') {
+      if (autoRunning) activeImport?.abort()
+      const removedLocal = library.apply(action)!
+      if (removedLocal) {
+        recommendations.profileChanged()
+        waveChanged()
+      }
+      return { library: library.snapshot(), removedLocal }
+    }
     if (action.kind === 'removeFavorites') {
       const removedFavorites = library.apply(action)!
-      if (removedFavorites > 0) recommendations.profileChanged()
+      if (removedFavorites > 0) {
+        recommendations.profileChanged()
+        waveChanged()
+      }
       return { library: library.snapshot(), removedFavorites }
     }
     if (action.kind === 'addTracksToPlaylists') {
-      const addedPlaylistTracks = library.apply(action)!
+      const addedPlaylistTracks = withWaveFeedback(action, () => library.apply(action))!
+      if (addedPlaylistTracks > 0) waveChanged()
       return { library: library.snapshot(), addedPlaylistTracks }
     }
     if (action.kind === 'favoritePlaylist') {
-      const addedFavorites = library.apply(action)!
-      if (addedFavorites > 0) recommendations.profileChanged()
+      const addedFavorites = withWaveFeedback(action, () => library.apply(action))!
+      if (addedFavorites > 0) {
+        recommendations.profileChanged()
+        waveChanged()
+      }
       return { library: library.snapshot(), addedFavorites }
     }
     if ((action.kind === 'forgetFolder' || action.kind === 'removeFolderTracks') && autoRunning) activeImport?.abort()
     const addCatalog = (action.kind === 'favorite' || action.kind === 'playlistTrack') &&
       action.value && action.track.providerId === 'soundcloud' && !library.find('soundcloud', action.track.trackId)
-    const playlistId = addCatalog
+    const waveRelevant = action.kind === 'favorite' || action.kind === 'playlistTrack' || action.kind === 'deletePlaylist' ||
+      action.kind === 'removeLocal' || action.kind === 'removeSoundCloud' || action.kind === 'removeFolderTracks'
+    const playlistId = withWaveFeedback(action, () => addCatalog
       ? library.retainCatalogTracks([catalogTrack(action.track.trackId)], action)
-      : library.apply(action)
+      : library.apply(action))
+    if (action.kind === 'clearHistory' || action.kind === 'historyEnabled' || action.kind === 'removeHistory') waveChanged(true)
+    else if (waveRelevant) waveChanged()
     if (action.kind === 'favorite' || action.kind === 'removeLocal' || action.kind === 'removeSoundCloud' ||
         action.kind === 'removeFolderTracks') recommendations.profileChanged()
     const snapshot = library.snapshot()
@@ -722,6 +990,8 @@ async function start(): Promise<void> {
   })
   window.once('ready-to-show', () => window.show())
   window.on('closed', () => {
+    statisticsReader.close()
+    wave.stop()
     clearTimeout(autoTimer)
     activeImport?.abort()
     recommendations.close()

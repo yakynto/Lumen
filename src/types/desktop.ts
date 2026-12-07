@@ -4,11 +4,26 @@ import type { TrackKey } from './track'
 import type { WidgetSound } from '../providers/soundcloud/metadata'
 import type { SearchRequest, SearchResult } from './search'
 import type { AppSettings } from './settings'
+import type { CustomTheme, CustomThemeDraft, ThemeImage } from './customTheme'
 import type { ZapretAPI } from './zapret'
+import type { ListeningCheckpoint, StatisticsPeriod, StatisticsReport } from './statistics'
 import type { ChartSource, RecommendationRequest, RecommendationResult } from './recommendations'
-import type { LikesImportProgress, LikesImportRequest, LikesImportResult, PlaylistImportResult, PlaylistPreparation, PlaylistSoundBatch } from './soundcloudImport'
+import type { WaveBatch, WavePreferences, WaveRequest, WaveSeed, WaveSettings } from './wave'
+import type { LikesImportProgress, LikesImportRequest, LikesImportResult, PlaylistImportReport, PlaylistImportResult,
+  PlaylistPreparation, PlaylistRetryPreparation, PlaylistRetryResult, PlaylistSoundBatch } from './soundcloudImport'
 
 export const channels = {
+  windowVisibility: 'lumen:window-visibility',
+  startWave: 'lumen:start-wave', fillWave: 'lumen:fill-wave', stopWave: 'lumen:stop-wave',
+  waveDisliked: 'lumen:wave-disliked', waveDislike: 'lumen:wave-dislike', resetWaveProfile: 'lumen:reset-wave-profile',
+  waveChanged: 'lumen:wave-changed',
+  wavePreferences: 'lumen:wave-preferences', saveWaveSettings: 'lumen:save-wave-settings',
+  statistics: 'lumen:statistics', recordListening: 'lumen:record-listening', resetStatistics: 'lumen:reset-statistics',
+  flushListening: 'lumen:flush-listening', listeningFlushed: 'lumen:listening-flushed',
+  previewCaptionColor: 'lumen:preview-caption-color',
+  customThemes: 'lumen:custom-themes', stageThemeImage: 'lumen:stage-theme-image', saveCustomTheme: 'lumen:save-custom-theme',
+  duplicateCustomTheme: 'lumen:duplicate-custom-theme', deleteCustomTheme: 'lumen:delete-custom-theme',
+  importCustomTheme: 'lumen:import-custom-theme', exportCustomTheme: 'lumen:export-custom-theme',
   status: 'lumen:status', importFile: 'lumen:import-file', library: 'lumen:library',
   updateLibrary: 'lumen:update-library', importFiles: 'lumen:import-files',
   importFolders: 'lumen:import-folders', drop: 'lumen:drop', fullscreen: 'lumen:fullscreen',
@@ -16,6 +31,8 @@ export const channels = {
   importProgress: 'lumen:import-progress',
   importSoundCloud: 'lumen:import-soundcloud',
   prepareSoundCloudPlaylist: 'lumen:prepare-soundcloud-playlist', saveSoundCloudPlaylist: 'lumen:save-soundcloud-playlist',
+  playlistImportReport: 'lumen:playlist-import-report', openSkippedPlaylistTrack: 'lumen:open-skipped-playlist-track',
+  preparePlaylistRetry: 'lumen:prepare-playlist-retry', savePlaylistRetry: 'lumen:save-playlist-retry',
   importSoundCloudLikes: 'lumen:import-soundcloud-likes', cancelSoundCloudLikes: 'lumen:cancel-soundcloud-likes',
   soundCloudLikesProgress: 'lumen:soundcloud-likes-progress',
   search: 'lumen:search', cancelSearch: 'lumen:cancel-search',
@@ -50,10 +67,36 @@ export type ImportResult =
   | { status: 'failed' }
 
 export interface DesktopAPI {
+  onWindowVisibility(listener: (visible: boolean) => void): () => void
+  startWave(session: number, seed?: WaveSeed): Promise<void>
+  fillWave(request: WaveRequest): Promise<WaveBatch>
+  stopWave(session: number): Promise<void>
+  waveDisliked(track: TrackKey): Promise<boolean>
+  waveDislike(track: TrackKey, disliked: boolean): Promise<void>
+  resetWaveProfile(): Promise<void>
+  onWaveChanged(listener: () => void): void
+  wavePreferences(): Promise<WavePreferences>
+  saveWaveSettings(settings: WaveSettings): Promise<WavePreferences>
+  statistics(period: StatisticsPeriod): Promise<StatisticsReport>
+  recordListening(checkpoint: ListeningCheckpoint): Promise<void>
+  resetStatistics(): Promise<void>
+  onFlushListening(listener: () => Promise<void>): void
+  previewCaptionColor(color: string | null): Promise<void>
+  customThemes(): Promise<CustomTheme[]>
+  stageThemeImage(bytes: Uint8Array, pixels: Uint8Array): Promise<ThemeImage>
+  saveCustomTheme(id: string | null, draft: CustomThemeDraft): Promise<CustomThemeUpdate>
+  duplicateCustomTheme(id: string, name: string): Promise<CustomThemeUpdate>
+  importCustomTheme(): Promise<CustomThemeUpdate | null>
+  exportCustomTheme(id: string): Promise<boolean>
+  deleteCustomTheme(id: string): Promise<CustomThemeUpdate>
   zapret: ZapretAPI
   importSoundCloud(link: string, sounds: WidgetSound[]): Promise<number>
   prepareSoundCloudPlaylist(link: string): Promise<PlaylistPreparation>
   saveSoundCloudPlaylist(token: string, batch: PlaylistSoundBatch): Promise<PlaylistImportResult>
+  playlistImportReport(playlistId: number): Promise<PlaylistImportReport | null>
+  openSkippedPlaylistTrack(playlistId: number, entryId: number): Promise<void>
+  preparePlaylistRetry(playlistId: number, entryId: number | null): Promise<PlaylistRetryPreparation>
+  savePlaylistRetry(token: string, batch: PlaylistSoundBatch): Promise<PlaylistRetryResult>
   importSoundCloudLikes(request: LikesImportRequest): Promise<LikesImportResult>
   cancelSoundCloudLikes(id: string): Promise<void>
   onSoundCloudLikesProgress(id: string, callback: (progress: LikesImportProgress) => void): () => void
@@ -77,7 +120,7 @@ export interface DesktopAPI {
   importFile(): Promise<ImportResult>
   library(): Promise<LibrarySnapshot>
   updateLibrary(action: LibraryAction): Promise<{
-    library: LibrarySnapshot; playlistId?: number; addedFavorites?: number; addedPlaylistTracks?: number; removedFavorites?: number
+    library: LibrarySnapshot; playlistId?: number; addedFavorites?: number; addedPlaylistTracks?: number; removedFavorites?: number; removedLocal?: number
   }>
   importFiles(): Promise<BatchImportResult>
   importFolders(): Promise<BatchImportResult>
@@ -88,3 +131,5 @@ export interface DesktopAPI {
   cancelImport(): Promise<void>
   onImportProgress(callback: (progress: ImportProgress) => void): () => void
 }
+
+export interface CustomThemeUpdate { themes: CustomTheme[]; settings: AppSettings }

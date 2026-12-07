@@ -4,6 +4,8 @@ export interface LibraryTrack extends Track {
   readonly searchOnly?: boolean
   readonly addedOrder: number | null
   readonly favorite: boolean
+  readonly likedAt: number | null
+  readonly likeOrder: number | null
   readonly missing: boolean
   readonly lastPlayed: number | null
   readonly listenCount?: number
@@ -16,6 +18,7 @@ export interface Playlist {
   readonly artwork: string | null
   readonly customCover: boolean
   readonly sourceUrl?: string
+  readonly hasImportReport?: boolean
   readonly tracks: TrackKey[]
 }
 
@@ -54,6 +57,8 @@ export type LibraryAction =
   | { kind: 'playlistTrack'; id: number; track: TrackKey; value: boolean }
   | { kind: 'addTracksToPlaylists'; playlistIds: number[]; tracks: TrackKey[]; newPlaylistName?: string }
   | { kind: 'removeLocal'; track: TrackKey }
+  | { kind: 'removeLocalTracks'; tracks: TrackKey[] }
+  | { kind: 'removeAllLocalTracks' }
   | { kind: 'removeSoundCloud'; track: TrackKey }
   | { kind: 'played'; track: TrackKey }
 

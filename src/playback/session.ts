@@ -2,9 +2,10 @@ import { trackKey, type Track } from '../types/track'
 import type { PlaybackEngine, PlayerState } from './PlaybackEngine'
 
 export function saveSession<T extends Track>(state: PlayerState<T>) {
+  const queue = state.mode === 'wave' ? [] : state.queue
   return JSON.stringify({
-    version: 1, tracks: state.queue.map(({ track }) => trackKey(track)), ranks: state.queue.map(entry => entry.rank),
-    index: state.queue.findIndex(entry => entry.id === state.active), position: state.position,
+    version: 1, tracks: queue.map(({ track }) => trackKey(track)), ranks: queue.map(entry => entry.rank),
+    index: queue.findIndex(entry => entry.id === state.active), position: state.position,
     volume: state.volume, muted: state.muted, shuffle: state.shuffle, repeat: state.repeat,
   })
 }

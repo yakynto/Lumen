@@ -1,13 +1,14 @@
 import { t } from '../renderer/language'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Clock3, ExternalLink, EyeOff, FolderOpen, FolderSearch, GripVertical, Heart, Info, ListEnd, ListPlus,
+import { AudioLines, Clock3, ExternalLink, EyeOff, FolderOpen, FolderSearch, GripVertical, Heart, Info, ListEnd, ListPlus,
   MoreHorizontal, Music2, Pause, Play, Trash2, X } from 'lucide-react'
 import { trackKey } from '../types/track'
 import type { LibraryTrack, Playlist } from '../types/library'
 import { artistName, Cover, duration, Empty, IconButton, ProviderIcon } from './ui'
-import { canPlay, playback, useCurrentTrack, useIsPlaying } from '../store/usePlayback'
+import { canPlay, playback, startWave, useCurrentTrack, useIsPlaying } from '../store/usePlayback'
 import { useReorderDrag } from './reorderDrag'
+import { motion } from '../renderer/MotionController'
 
 export function menuPlacement(button: HTMLButtonElement) {
   const bounds = button.getBoundingClientRect()
@@ -37,26 +38,41 @@ export interface TrackActions {
   openSource: (track: LibraryTrack) => void
 }
 
+export interface TrackSelection {
+  active: boolean
+  keys: ReadonlySet<string>
+  choose: (key: string, range: boolean) => void
+}
+
 export function TrackMenu({ track, actions, queue, onRemove, onHide, toggleCurrent = false }: {
   track: LibraryTrack; actions: TrackActions; queue: LibraryTrack[]; toggleCurrent?: boolean
   onRemove?: ((track: LibraryTrack) => void) | undefined
   onHide?: ((track: LibraryTrack) => void) | undefined
 }) {
   const [position, setPosition] = useState<ReturnType<typeof menuPlacement> | null>(null)
+  const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const trigger = () => anchor.current?.querySelector('button')
+  useLayoutEffect(() => {
+    if (open || !position) return
+    const fade = motion.finishOpacity(menu.current, 'overlays')
+    if (!fade) { setPosition(null); return }
+    let active = true
+    void fade.then(() => { if (active) setPosition(null) })
+    return () => { active = false }
+  }, [open, position])
   useEffect(() => {
-    if (!position) return
+    if (!open) return
     const closeOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && !anchor.current?.contains(event.target) && !menu.current?.contains(event.target)) {
-        setPosition(null)
+        setOpen(false)
       }
     }
     const closeOnScroll = (event: Event) => {
-      if (!(event.target instanceof Node) || !menu.current?.contains(event.target)) setPosition(null)
+      if (!(event.target instanceof Node) || !menu.current?.contains(event.target)) setOpen(false)
     }
-    const closeOnResize = () => setPosition(null)
+    const closeOnResize = () => setOpen(false)
     document.addEventListener('pointerdown', closeOutside)
     window.addEventListener('scroll', closeOnScroll, true)
     window.addEventListener('resize', closeOnResize)
@@ -66,22 +82,24 @@ export function TrackMenu({ track, actions, queue, onRemove, onHide, toggleCurre
       window.removeEventListener('scroll', closeOnScroll, true)
       window.removeEventListener('resize', closeOnResize)
     }
-  }, [position])
+  }, [open])
   const run = (action: () => void) => {
-    setPosition(null)
+    setOpen(false)
     trigger()?.focus({ preventScroll: true })
     action()
   }
   return <div className="track-menu-anchor" ref={anchor}>
-    <IconButton icon={MoreHorizontal} label={t("Действия · ") + track.title} aria-expanded={!!position} onClick={event => {
-      setPosition(position ? null : menuPlacement(event.currentTarget))
+    <IconButton icon={MoreHorizontal} label={t("Действия · ") + track.title} aria-expanded={open} onClick={event => {
+      if (!open) setPosition(menuPlacement(event.currentTarget))
+      setOpen(!open)
     }} />
-    {position && createPortal(<div ref={menu} className="track-menu" style={position} role="group" aria-label={t("Действия с треком")}
+    {position && createPortal(<div ref={menu} className="track-menu" style={position} data-open={open} inert={!open}
+      role="group" aria-label={t("Действия с треком")}
       onKeyDown={event => {
         if (event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
-          setPosition(null)
+          setOpen(false)
           trigger()?.focus({ preventScroll: true })
           return
         }
@@ -110,6 +128,15 @@ export function TrackMenu({ track, actions, queue, onRemove, onHide, toggleCurre
       {track.providerId === 'soundcloud' && typeof track.metadata.permalink === 'string' &&
         <button type="button" onClick={() => run(() => actions.openSource(track))}>
           <ExternalLink size={15} />{t("Открыть на SoundCloud")}</button>}
+      <button type="button" onClick={() => run(() => startWave({ kind: 'track',
+        track: { providerId: track.providerId, trackId: track.trackId } }, track.title))}>
+        <AudioLines size={15} />{t('Запустить волну по треку')}
+      </button>
+      {(track.artist || track.metadata.artistCredit) && <button type="button" onClick={() => run(() => startWave({ kind: 'artist',
+        track: { providerId: track.providerId, trackId: track.trackId } },
+      typeof track.metadata.artistCredit === 'string' ? track.metadata.artistCredit : track.artist ?? ''))}>
+        <AudioLines size={15} />{t('Запустить волну по исполнителю')}
+      </button>}
       {actions.playlists.length > 0 && <div className="menu-playlists">
         <small>{t("Плейлисты")}</small>
         {actions.playlists.map(playlist => {
@@ -128,12 +155,14 @@ export function TrackMenu({ track, actions, queue, onRemove, onHide, toggleCurre
   </div>
 }
 
-export function TrackList({ tracks, actions, selected, empty = t("Треки не найдены"), groupBy, limit = 120, onMove, onRemove, selection }: {
+export function TrackList({ tracks, actions, selected, empty = t("Треки не найдены"), groupBy, limit = 120, onMove, onRemove,
+  selection, showFavorite = false }: {
   tracks: LibraryTrack[]; actions: TrackActions; selected: string | null; empty?: string
   groupBy?: 'none' | 'artist' | 'album' | 'genre'; limit?: number
   onMove?: ((track: LibraryTrack, target: LibraryTrack) => void) | undefined
   onRemove?: ((track: LibraryTrack) => void) | undefined
-  selection?: { active: boolean; keys: ReadonlySet<string>; choose: (key: string, range: boolean) => void }
+  selection?: TrackSelection
+  showFavorite?: boolean
 }) {
   const [visible, setVisible] = useState(limit)
   const drag = useReorderDrag<string>('playlist', (from, to) => {
@@ -153,10 +182,11 @@ export function TrackList({ tracks, actions, selected, empty = t("Треки н�
     group.push(track)
     groups.set(key, group)
   }
-  return <div className={'track-list' + (onMove ? ' reorderable' : '')} aria-label={t("Треки")}>
+  return <div className={'track-list' + (onMove ? ' reorderable' : '') + (showFavorite ? ' track-list-with-favorite' : '')} aria-label={t("Треки")}>
     <div className="track-header track-grid">
       <span>#</span><span>{t("Название")}</span><span className="track-album">{t("Альбом")}</span>
-      <span className="track-source">{t("Источник")}</span><span className="column-time"><Clock3 size={14} aria-label={t("Длительность")} /></span><span />
+      <span className="track-source">{t("Источник")}</span>{showFavorite && <span />}
+      <span className="column-time"><Clock3 size={14} aria-label={t("Длительность")} /></span><span />
     </div>
     {[...groups].map(([group, rows]) => <div key={group} className="track-group">
       {group && <h3 className="group-title">{group}</h3>}
@@ -216,8 +246,12 @@ export function TrackList({ tracks, actions, selected, empty = t("Треки н�
           ? <a className="track-source source-label" href={track.metadata.permalink} target="_blank" rel="noreferrer"
             title={t("Открыть на SoundCloud · ") + track.title}><ProviderIcon provider={track.providerId} /><span className="truncate">SoundCloud</span></a>
           : <span className="track-source source-label"><ProviderIcon provider={track.providerId} /><span className="truncate">{actions.sourceName(track.providerId)}</span></span>}
-        {onRemove ? <IconButton className="track-row-favorite" icon={Heart} label={track.favorite ? t("Убрать из любимых") : t("В любимые")}
-          aria-pressed={!!track.favorite} onClick={() => actions.favorite(track)} /> : null}
+        {(showFavorite || onRemove) && <IconButton className="track-row-favorite" icon={Heart}
+          label={(track.favorite ? t("Убрать из любимых") : t("В любимые")) + (showFavorite ? ' · ' + track.title : '')}
+          aria-pressed={track.favorite} onClick={event => {
+            event.stopPropagation()
+            actions.favorite(track)
+          }} />}
         <span className="column-time">{duration(track.durationMs)}</span>
         <TrackMenu track={track} actions={actions} queue={tracks} onRemove={onRemove} />
       </div>})}

@@ -18,7 +18,7 @@ export class ListeningHistory {
     this.sampledAt = now
   }
 
-  observe(previous: Sample, next: Sample, now: number, enabled: boolean): boolean {
+  observe(previous: Sample, next: Sample, now: number, enabled: boolean, rate = 1): boolean {
     if (!enabled || previous.active !== next.active || next.active === null ||
         (next.phase === 'Loading' && (previous.phase === 'Ended' || previous.phase === 'Error' ||
           (next.position === 0 && previous.position > 0)))) {
@@ -31,10 +31,10 @@ export class ListeningHistory {
     }
     if (this.counted || previous.phase !== 'Playing' || previous.position === next.position) return false
     const elapsed = Math.max(0, now - this.sampledAt)
-    const progress = next.position - previous.position
+    const progress = (next.position - previous.position) / rate
     this.sampledAt = now
     if (progress <= 0 || progress > Math.min(2500, elapsed + 250)) return false
-    this.listened += Math.min(elapsed, progress)
+    this.listened += Math.min(elapsed, progress) * rate
     const threshold = next.duration > 0 ? Math.min(30_000, Math.max(1000, next.duration / 2)) : 30_000
     if (this.listened < threshold) return false
     this.counted = true

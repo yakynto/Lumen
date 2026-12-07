@@ -4,7 +4,7 @@ import { readCollection } from '../providers/soundcloud/SoundCloudAudio'
 import { WidgetFrame } from '../providers/soundcloud/WidgetFrame'
 import { playlistLink, profileLink } from '../providers/soundcloud/links'
 import { readPlaylist } from '../providers/soundcloud/readPlaylist'
-import type { LikesImportProgress, LikesImportResult, PlaylistImportProgress } from '../types/soundcloudImport'
+import type { LikesImportProgress, LikesImportResult, PlaylistImportProgress, PlaylistRetryResult } from '../types/soundcloudImport'
 import { useLibrary } from './useLibrary'
 
 interface ImportState {
@@ -13,6 +13,8 @@ interface ImportState {
   add(link: string): Promise<boolean>
   addPlaylist(link: string, signal: AbortSignal, progress: (value: PlaylistImportProgress | LikesImportProgress) => void,
     saving: () => void, playlistId?: number): Promise<LikesImportResult>
+  retryPlaylist(playlistId: number, entryId: number | null, signal: AbortSignal,
+    progress: (value: PlaylistImportProgress) => void): Promise<PlaylistRetryResult>
 }
 
 const playlistErrors: Record<Exclude<LikesImportResult['status'], 'existing' | 'imported' | 'updated'>, string> = {
@@ -46,6 +48,12 @@ export function playlistImportMessage(result: LikesImportResult, likes = false):
   return t(playlistErrors[result.status])
 }
 
+export function notifyPlaylistImport(result: LikesImportResult, likes: boolean) {
+  const text = playlistImportMessage(result, likes)
+  useLibrary.setState({ message: !likes && result.status === 'imported' && result.skipped
+    ? { text, skippedPlaylistId: result.playlistId } : text })
+}
+
 export const useSoundCloudImport = create<ImportState>((set, get) => ({
   busy: false, message: '',
   async add(link) {
@@ -53,11 +61,17 @@ export const useSoundCloudImport = create<ImportState>((set, get) => ({
     if (profileLink(link) || playlistLink(link).status !== 'invalid') {
       set({ message: t('Получаем сведения из SoundCloud…') })
       const result = await get().addPlaylist(link, new AbortController().signal, () => {}, () => {})
+      const likes = profileLink(link) !== null
+      if (!likes && result.status === 'imported') {
+        notifyPlaylistImport(result, false)
+        set({ message: '' })
+        return true
+      }
       if (result.status === 'imported' || result.status === 'existing') {
         set({ message: t('Треков из ссылки в медиатеке: ') + result.count })
         return true
       }
-      set({ message: playlistImportMessage(result, profileLink(link) !== null) })
+      set({ message: playlistImportMessage(result, likes) })
       return false
     }
     set({ busy: true, message: t("Получаем сведения из SoundCloud…") })
@@ -107,6 +121,22 @@ export const useSoundCloudImport = create<ImportState>((set, get) => ({
       saving()
       const result = await window.lumen.saveSoundCloudPlaylist(prepared.token, read.batch)
       if (result.status === 'imported' || result.status === 'existing') await useLibrary.getState().refresh()
+      return result
+    } catch { return { status: signal.aborted ? 'cancelled' : navigator.onLine ? 'save-failed' : 'network' } }
+    finally { set({ busy: false }) }
+  },
+  async retryPlaylist(playlistId, entryId, signal, progress) {
+    if (get().busy || signal.aborted) return { status: 'cancelled' }
+    set({ busy: true })
+    try {
+      const prepared = await window.lumen.preparePlaylistRetry(playlistId, entryId)
+      if (signal.aborted) return { status: 'cancelled' }
+      if (prepared.status !== 'ready') return prepared.status === 'invalid' ? { status: 'save-failed' } : prepared
+      const read = await readPlaylist(new WidgetFrame(), prepared.url, signal, progress)
+      if (read.status !== 'ready') return read
+      if (signal.aborted) return { status: 'cancelled' }
+      const result = await window.lumen.savePlaylistRetry(prepared.token, read.batch)
+      if (result.status === 'retried') await useLibrary.getState().refresh()
       return result
     } catch { return { status: signal.aborted ? 'cancelled' : navigator.onLine ? 'save-failed' : 'network' } }
     finally { set({ busy: false }) }

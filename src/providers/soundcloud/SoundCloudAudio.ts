@@ -94,7 +94,8 @@ export class SoundCloudAudio implements PlaybackAdapter {
       clearTimeout(this.watchdog)
       this.emit({ type: type === 'PAUSE' ? 'paused' : 'ended' })
     } else if ((type === 'PLAY_PROGRESS' || type === 'SEEK') && typeof value === 'number' && Number.isFinite(value)) {
-      this.emit({ type: 'time', position: Math.min(this.duration, Math.max(0, value)), duration: this.duration })
+      this.emit({ type: 'time', position: Math.min(this.duration, Math.max(0, value)), duration: this.duration,
+        ...(type === 'SEEK' ? { discontinuity: true } : {}), ...(!this.playing ? { sample: false } : {}) })
       if (this.playing) { this.emit({ type: 'playing' }); this.monitor() }
     }
   }

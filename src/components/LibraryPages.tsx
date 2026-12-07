@@ -1,7 +1,7 @@
 import { countLabel, t } from '../renderer/language'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowRight, CloudDownload, FolderOpen, Heart, History, ListMusic, Music2, Pause, Play, Plus, Upload } from 'lucide-react'
+import { ArrowRight, CloudDownload, FolderOpen, Heart, History, ListChecks, ListMusic, ListPlus, Music2, Pause, Play, Plus, Trash2, Upload } from 'lucide-react'
 import { useSoundCloudImport } from '../store/useSoundCloudImport'
 import { canPlay, playback, useCurrentTrack, useIsPlaying } from '../store/usePlayback'
 import { trackKey } from '../types/track'
@@ -11,6 +11,10 @@ import { TrackList, TrackMenu, type TrackActions } from './TrackList'
 import { Recommendations } from './Recommendations'
 import { SoundCloudPlaylistDialog } from './SoundCloudPlaylistDialog'
 import { PlaylistMenu } from './PlaylistMenu'
+import { WaveCard } from './WaveCard'
+import { AddToPlaylistsDialog } from './AddToPlaylistsDialog'
+import { useTrackSelection } from './useTrackSelection'
+import { useLibrary } from '../store/useLibrary'
 
 export function PageHeader({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {
   return <div className="page-header"><div><h1>{title}</h1>{children && <p>{children}</p>}</div>
@@ -54,17 +58,7 @@ function PlaylistCards({ playlists, open, selectedId, play }: {
   playlists: Playlist[]; open: (id: number) => void; selectedId?: number | undefined
   play?: { tracks: ReadonlyMap<string, LibraryTrack>; start: TrackActions['play'] }
 }) {
-  const shelf = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const list = shelf.current
-    const card = list?.querySelector('.is-selected')
-    if (!list || !card) return
-    const { left, right } = card.getBoundingClientRect()
-    const bounds = list.getBoundingClientRect()
-    if (left < bounds.left) list.scrollLeft += left - bounds.left
-    else if (right > bounds.right) list.scrollLeft += right - bounds.right
-  }, [selectedId])
-  return <div ref={shelf} className={play ? 'playlist-cards home-playlists' : 'playlist-cards vinyl-shelf'}>{playlists.map(playlist => {
+  return <div className={play ? 'playlist-cards home-playlists' : 'playlist-cards playlist-grid'}>{playlists.map(playlist => {
     const active = playlist.id === selectedId
     const playable = play ? playlist.tracks.flatMap(key => {
       const track = play.tracks.get(trackKey(key))
@@ -108,8 +102,9 @@ interface Navigation {
   playlist: (id: number) => void
 }
 
-export function Home({ library, nav, busy, ready, canImport = true, add, actions }: {
+export function Home({ library, nav, busy, ready, canImport = true, add, actions, startWave }: {
   library: LibrarySnapshot; nav: Navigation; busy: boolean; ready: boolean; canImport?: boolean; add: () => void; actions: TrackActions
+  startWave: () => void
 }) {
   const recent = library.tracks.filter(track => track.addedOrder !== null)
   const favorite = library.tracks.filter(track => track.favorite)
@@ -122,6 +117,7 @@ export function Home({ library, nav, busy, ready, canImport = true, add, actions
   const byKey = useMemo(() => new Map(library.tracks.map(track => [trackKey(track), track])), [library.tracks])
   return <div className="home-page">
     <PageHeader title={t("Главная")}>{!ready && t("Открываем медиатеку…")}</PageHeader>
+    <WaveCard ready={ready} start={startWave} />
     {resumeTrack && <button type="button" className="home-resume" aria-label={t(pause ? 'Пауза' : 'Продолжить слушать') + ' · ' + resumeTrack.title}
       onClick={() => resumeCurrent ? void playback.toggle() : actions.play(resumeTrack, history)}>
       <Cover track={resumeTrack} />
@@ -172,6 +168,9 @@ export function LocalPage({ tracks, busy, ready, add, actions, selected, folderC
   tracks: LibraryTrack[]; busy: boolean; ready: boolean; add: (folders?: boolean) => void
   actions: TrackActions; selected: string | null; folderControls?: ReactNode
 }) {
+  const update = useLibrary(state => state.update)
+  const [adding, setAdding] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('recent')
   const [group, setGroup] = useState<'none' | 'artist' | 'album' | 'genre'>('none')
@@ -190,6 +189,17 @@ export function LocalPage({ tracks, busy, ready, add, actions, selected, folderC
     else if (group !== 'none') rows.sort((a, b) => collator.compare(a[group] ?? '', b[group] ?? ''))
     return rows
   }, [filter, sort, group, query, local])
+  const { selection, chosen, selectButton, selectAll, clearSelection, exitSelection, toggleSelection } = useTrackSelection(local, results)
+  async function removeChosen() {
+    if (busy || removing || !chosen.length || !window.confirm(t(
+      'Удалить выбранные локальные треки ({tracks}) из медиатеки и плейлистов? Аудиофайлы останутся на диске.',
+      { tracks: countLabel(chosen.length) }))) return
+    setRemoving(true)
+    try {
+      const removed = await update({ kind: 'removeLocalTracks', tracks: chosen.map(({ providerId, trackId }) => ({ providerId, trackId })) })
+      if (removed !== undefined) exitSelection()
+    } finally { setRemoving(false) }
+  }
   return <>
     <PageHeader title={t("Локальная музыка")} actions={<>
       <button className="button" type="button" data-import-folders disabled={!ready || busy} onClick={() => add(true)}>
@@ -230,10 +240,34 @@ export function LocalPage({ tracks, busy, ready, add, actions, selected, folderC
         <option value="none">{t("Без группировки")}</option><option value="artist">{t("Исполнители")}</option><option value="album">{t("Альбомы")}</option>
         <option value="genre">{t("Жанры")}</option>
       </select>
+      <button ref={selectButton} type="button" className="button" aria-pressed={selection.active} disabled={!local.length && !selection.active}
+        onClick={toggleSelection}><ListChecks size={15} />{t('Выбрать треки')}</button>
     </div>
-    <TrackList tracks={results} actions={actions} selected={selected} groupBy={group}
+    {chosen.length > 0 && <div className="toolbar favorite-selection-bar">
+      <span role="status">{t('Выбрано: {tracks}', { tracks: countLabel(chosen.length) })}</span>
+      <button type="button" className="button primary" disabled={removing} onClick={() => setAdding(true)}>
+        <ListPlus size={15} />{t('Добавить в плейлист')}
+      </button>
+      <button type="button" className="button" disabled={busy || removing} onClick={() => { void removeChosen() }}>
+        <Trash2 size={15} />{t('Удалить выбранные треки')}
+      </button>
+      <button type="button" className="button" disabled={chosen.length === local.length} onClick={selectAll}>{t('Выбрать все')}</button>
+      <button type="button" className="button" onClick={clearSelection}>{t('Снять выделение')}</button>
+    </div>}
+    <TrackList tracks={results} actions={actions} selected={selected} groupBy={group} selection={selection}
       empty={local.length ? t("Треки не найдены") : t("В медиатеке пока нет аудиофайлов")} />
+    {adding && <AddToPlaylistsDialog tracks={chosen} playlists={actions.playlists} close={() => setAdding(false)}
+      complete={() => { setAdding(false); exitSelection() }} />}
   </>
+}
+
+function revealPlaylist(page: HTMLDivElement | null) {
+  const detail = page?.querySelector('#selected-playlist')
+  const title = detail?.querySelector('#selected-playlist-title')
+  const viewport = page?.closest('main')?.getBoundingClientRect()
+  if (!detail || !title || !viewport) return
+  const { top, bottom } = title.getBoundingClientRect()
+  if (top < viewport.top || bottom > viewport.bottom) detail.scrollIntoView({ block: 'start', inline: 'nearest' })
 }
 
 export function PlaylistsPage({ playlists, open, update, ready, soundCloudEnabled, selectedId, children }: {
@@ -242,8 +276,10 @@ export function PlaylistsPage({ playlists, open, update, ready, soundCloudEnable
 }) {
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
-  const [importOpen, setImportOpen] = useState(false)
-  return <div className="playlists-page">
+  const [importOpen, setImportOpen] = useState(0)
+  const page = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (selectedId !== undefined) revealPlaylist(page.current) }, [selectedId])
+  return <div className="playlists-page" ref={page}>
     <div className="page-header playlists-heading">
       {children ? <h2>{t("Плейлисты")}</h2> : <h1>{t("Плейлисты")}</h1>}
     <form className="toolbar playlist-form" onSubmit={async event => {
@@ -262,11 +298,14 @@ export function PlaylistsPage({ playlists, open, update, ready, soundCloudEnable
       <button className="button primary" disabled={!ready || pending || !name.trim()}><Plus size={17} />{t("Создать")}</button>
       <button type="button" className="button" disabled={!ready || !soundCloudEnabled}
         title={!soundCloudEnabled ? t('Включите SoundCloud в настройках Lumen.') : undefined}
-        onClick={() => setImportOpen(true)}><CloudDownload size={16} />{t('Импортировать плейлист')}</button>
+        onClick={() => setImportOpen(previous => previous + 1)}><CloudDownload size={16} />{t('Импортировать плейлист')}</button>
     </form>
     </div>
-    {importOpen && <SoundCloudPlaylistDialog close={() => setImportOpen(false)} open={open} />}
-    {playlists.length ? <PlaylistCards playlists={playlists} open={open} selectedId={selectedId} /> :
+    {importOpen > 0 && <SoundCloudPlaylistDialog key={importOpen} close={() => setImportOpen(0)} open={open} />}
+    {playlists.length ? <PlaylistCards playlists={playlists} selectedId={selectedId} open={id => {
+      if (id === selectedId) revealPlaylist(page.current)
+      else open(id)
+    }} /> :
       <Empty icon={ListMusic} title={t("Пока нет плейлистов")}>{t("Треки можно добавлять в плейлист через меню рядом с названием.")}</Empty>}
     {children}
   </div>

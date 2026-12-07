@@ -1,3 +1,4 @@
+import { motion } from '../renderer/MotionController'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ListPlus } from 'lucide-react'
 import { countLabel, t } from '../renderer/language'
@@ -10,6 +11,7 @@ export function AddToPlaylistsDialog({ tracks, playlists, close, complete }: {
   tracks: TrackKey[]; playlists: Playlist[]; close: () => void; complete: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const dismiss = () => motion.closeDialog(dialog.current, close)
   const inFlight = useRef(false)
   const heading = useId()
   const search = useId()
@@ -52,7 +54,7 @@ export function AddToPlaylistsDialog({ tracks, playlists, close, complete }: {
   }
 
   return <dialog ref={dialog} className="playlist-favorite-dialog add-to-playlists-dialog" aria-labelledby={heading}
-    onCancel={event => { event.preventDefault(); if (!inFlight.current) close() }}>
+    onCancel={event => { event.preventDefault(); if (!inFlight.current) dismiss() }}>
     <form onSubmit={event => { event.preventDefault(); void add() }} aria-busy={pending}>
       <h2 id={heading}><ListPlus size={19} aria-hidden="true" />{t('Добавить в плейлист')}</h2>
       <fieldset disabled={pending}>
@@ -80,7 +82,7 @@ export function AddToPlaylistsDialog({ tracks, playlists, close, complete }: {
       })}</p>
       {failed && <p role="alert">{t('Не удалось сохранить изменения.')}</p>}
       <div className="playlist-import-actions">
-        <button type="button" className="button" onClick={close} disabled={pending}>{t('Отмена')}</button>
+        <button type="button" className="button" onClick={dismiss} disabled={pending}>{t('Отмена')}</button>
         <button type="submit" className="button primary" disabled={!canAdd || pending}>
           {t(pending ? 'Добавление…' : 'Добавить')}
         </button>

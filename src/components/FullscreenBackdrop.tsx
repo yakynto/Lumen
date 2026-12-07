@@ -62,7 +62,7 @@ function AmbientGlow({ artwork, appearance }: BackdropProps) {
       '--ambient-tint': useArtwork ? color : 'var(--fullscreen-theme-tint)',
       '--ambient-strength': fullscreenGlowIntensity / 100,
       '--ambient-size': fullscreenGlowSize / 100,
-      '--ambient-blur': 140 * fullscreenGlowBlur / 100 + 'px',
+      '--ambient-softness': fullscreenGlowBlur / 100,
     } as CSSProperties} />
   </div>
 }

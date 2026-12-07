@@ -86,6 +86,58 @@ export const migrations = [
      value TEXT NOT NULL CHECK(json_valid(value)), PRIMARY KEY(provider_id,track_id)
    ) STRICT;`,
   `ALTER TABLE playlists ADD COLUMN source_artwork TEXT;`,
+  `ALTER TABLE playlists ADD COLUMN import_report TEXT CHECK(json_valid(import_report));`,
+  `ALTER TABLE tracks ADD COLUMN liked_at INTEGER;
+   ALTER TABLE tracks ADD COLUMN like_order INTEGER;
+   CREATE INDEX tracks_like_order ON tracks(like_order) WHERE like_order IS NOT NULL;`,
+  `CREATE TABLE custom_themes (id TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value))) STRICT;`,
+  `CREATE TABLE statistics_sessions (
+     id TEXT PRIMARY KEY, seq INTEGER NOT NULL DEFAULT 0,
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL,
+     title TEXT NOT NULL, artist TEXT, album TEXT, artwork TEXT,
+     metadata TEXT NOT NULL CHECK(json_valid(metadata)),
+     duration_ms INTEGER, started_at INTEGER NOT NULL, total_ms INTEGER NOT NULL DEFAULT 0,
+     qualified_at INTEGER, qualified_day TEXT, qualified_hour INTEGER,
+     outcome TEXT, outcome_at INTEGER, outcome_day TEXT
+   ) STRICT;
+   CREATE INDEX statistics_qualified ON statistics_sessions(qualified_day) WHERE qualified_day IS NOT NULL;
+   CREATE INDEX statistics_outcome ON statistics_sessions(outcome_day) WHERE outcome_day IS NOT NULL;
+   CREATE INDEX statistics_artwork ON statistics_sessions(artwork) WHERE artwork IS NOT NULL;
+   CREATE TABLE statistics_hours (
+     session_id TEXT NOT NULL REFERENCES statistics_sessions(id) ON DELETE CASCADE,
+     day TEXT NOT NULL, hour INTEGER NOT NULL, ms INTEGER NOT NULL CHECK(ms > 0),
+     PRIMARY KEY (day,hour,session_id)
+   ) STRICT, WITHOUT ROWID;
+   CREATE INDEX statistics_hours_session ON statistics_hours(session_id);
+   INSERT INTO statistics_sessions(id,provider_id,track_id,title,artist,album,artwork,metadata,duration_ms,
+     started_at,qualified_at,qualified_day,qualified_hour)
+   SELECT 'history-' || h.id,h.provider_id,h.track_id,t.title,t.artist,t.album,t.artwork,t.metadata,t.duration_ms,
+     h.listened_at,h.listened_at,date(h.listened_at / 1000,'unixepoch','localtime'),
+     CAST(strftime('%H',h.listened_at / 1000,'unixepoch','localtime') AS INTEGER)
+   FROM listening_history h JOIN tracks t USING (provider_id,track_id) WHERE h.qualified=1;`,
+  `CREATE TABLE wave_profile (
+     id INTEGER PRIMARY KEY CHECK(id=1),
+     updated_at INTEGER NOT NULL,
+     value TEXT NOT NULL CHECK(json_valid(value))
+   ) STRICT;`,
+  `CREATE TABLE wave_learning (id INTEGER PRIMARY KEY CHECK(id=1), reset_at INTEGER NOT NULL) STRICT;
+   CREATE TABLE wave_signals (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL, kind TEXT NOT NULL, event TEXT NOT NULL, at INTEGER NOT NULL,
+     PRIMARY KEY(provider_id,track_id,kind,event)
+   ) STRICT, WITHOUT ROWID;
+   CREATE INDEX wave_signals_recent ON wave_signals(at DESC);
+   CREATE UNIQUE INDEX wave_listening_outcome ON wave_signals(provider_id,track_id,event)
+     WHERE kind IN ('complete','majority','skip');
+   CREATE TABLE wave_dislikes (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL, recording TEXT NOT NULL,
+     PRIMARY KEY(provider_id,track_id)
+   ) STRICT, WITHOUT ROWID;
+   CREATE INDEX wave_statistics_track ON statistics_sessions(provider_id,track_id,qualified_at)
+     WHERE qualified_at IS NOT NULL;`,
+  `CREATE TABLE wave_settings (
+     id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL CHECK(json_valid(value))
+   ) STRICT;`,
+  `ALTER TABLE statistics_sessions ADD COLUMN media_ms INTEGER CHECK(media_ms >= 0);`,
 ] as const
 
 export function migrate(db: DatabaseSync, steps: readonly string[] = migrations): void {
