@@ -20,6 +20,7 @@ import {
 import { SettingsPage } from './SettingsPage'
 import { StatisticsPage } from './StatisticsPage'
 import { PlaylistImportReportDialog } from './PlaylistImportReportDialog'
+import { AddToPlaylistsDialog, type PlaylistDestination } from './AddToPlaylistsDialog'
 import { FavoritesPage, ImportFolders, MissingPlaylist, PlaylistPage } from './CollectionPages'
 import { SearchPage } from './SearchPage'
 import { FullscreenPlayer, PlayerBar, TrackPanel } from './Player'
@@ -50,6 +51,7 @@ function useNarrow() {
 }
 
 export function LaunchScreen() {
+  const [playlistDestination, setPlaylistDestination] = useState<PlaylistDestination | null>(null)
   const waveSettingsOpen = useWavePreferences(state => state.open)
   const waveSettingsRevision = useWavePreferences(state => state.dialogRevision)
   const [importReportId, setImportReportId] = useState<number | null>(null)
@@ -116,7 +118,8 @@ export function LaunchScreen() {
   }
   const actions: TrackActions = {
     select: track => { setSelected(track); setQueueDrawer(false); showPanel(true) },
-    favorite, playlists, sourceName: source,
+    favorite, sourceName: source,
+    addToPlaylists: (items, complete) => setPlaylistDestination(current => current ?? { tracks: items, complete }),
     play: (track, order = tracks) => {
       setSelected(null)
       const intent = ++playIntent.current
@@ -146,9 +149,6 @@ export function LaunchScreen() {
         (local ? t(" Исходный аудиофайл останется на диске.") : ''))) {
         void update({ kind: local ? 'removeLocal' : 'removeSoundCloud', track })
       }
-    },
-    playlistTrack: (id, track, value) => {
-      void update({ kind: 'playlistTrack', id, track: { providerId: track.providerId, trackId: track.trackId }, value })
     },
   }
   const fullscreenReturnFocus = useRef('enter-fullscreen')
@@ -211,7 +211,7 @@ export function LaunchScreen() {
   const pageStage = onPlaylistPage ? 'playlists' : page
   useLayoutEffect(() => { main.current?.scrollTo(0, 0) }, [pageStage])
   useEffect(() => {
-    if (fullscreen) document.getElementById('exit-fullscreen')?.focus()
+    if (fullscreen && fullscreenReturnFocus.current !== 'open-fullscreen-layout') document.getElementById('exit-fullscreen')?.focus()
     else if (page === 'search' && shortcutFocus.current) {
       shortcutFocus.current = false
       document.getElementById('global-search')?.focus()
@@ -219,7 +219,7 @@ export function LaunchScreen() {
   }, [page, fullscreen])
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return
+      if (event.defaultPrevented || document.querySelector('.add-to-playlists-dialog:modal')) return
       if (event.key === 'Escape' && document.querySelector('.wave-settings:modal, .theme-editor-dialog:modal, .speed-popover:popover-open')) return
       if (event.key === 'Escape' && fullscreenRequest.current.active) setFull(false)
       else if (event.key === 'Escape' && narrow && drawer) showPanel(false)
@@ -242,7 +242,8 @@ export function LaunchScreen() {
       content = <Home library={library} actions={actions} busy={busy} ready={!!status} canImport={localEnabled} add={() => { void importBatch() }}
         startWave={() => { playIntent.current++; setSelected(null); startWave() }}
         nav={{ local: () => go('local'), history: () => { go('statistics'); setOpenStatisticsHistory(true) }, favorites: () => go('favorites'),
-          playlists: () => go('playlists'), playlist: openPlaylist, recommendations: () => go('recommendations') }} />
+          statistics: () => go('statistics'), playlists: () => go('playlists'), playlist: openPlaylist,
+          recommendations: () => go('recommendations') }} />
       break
     case 'recommendations':
       content = <Recommendations library={library.tracks} actions={actions} onBack={() => go('home')} />
@@ -276,7 +277,9 @@ export function LaunchScreen() {
       </PlaylistsPage>
       break
     case 'settings':
-      content = <SettingsPage track={current} removeTrack={actions.remove} openFullscreen={() => { void setFull(true, 'open-fullscreen-preview') }} />
+      content = <SettingsPage track={current} removeTrack={actions.remove}
+        openFullscreen={() => { void setFull(true, 'open-fullscreen-preview') }}
+        openLayout={() => { void setFull(true, 'open-fullscreen-layout') }} />
       break
   }
   return <><div id="lumen-wallpaper" className="theme-wallpaper" aria-hidden="true"><span className="theme-wallpaper-image" /></div>
@@ -370,7 +373,8 @@ export function LaunchScreen() {
     }} expand={() => { void setFull(true) }} />
   </div>
   {importReportId !== null && <PlaylistImportReportDialog playlistId={importReportId} close={() => setImportReportId(null)} />}
+  {playlistDestination && <AddToPlaylistsDialog {...playlistDestination} playlists={playlists} close={() => setPlaylistDestination(null)} />}
   {waveSettingsOpen && <WaveSettings key={waveSettingsRevision} />}
   {fullscreenMounted && <FullscreenPlayer rootRef={fullscreenNode} track={current} glow={ambientEnabled} closing={!fullscreen} start={actions.play}
-    close={() => { void setFull(false) }} />}</>
+    startEditing={fullscreenReturnFocus.current === 'open-fullscreen-layout'} close={() => { void setFull(false) }} onFavorite={favorite} />}</>
 }

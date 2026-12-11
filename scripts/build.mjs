@@ -36,6 +36,10 @@ await Promise.all([
     platform: 'node', target: 'node24', bundle: true, format: 'cjs', external: ['electron'],
     plugins: [themeRegistry],
   }),
+  build({
+    entryPoints: ['src/preload/overlay.ts'], outfile: 'dist/preload/overlay.cjs',
+    platform: 'node', target: 'node24', bundle: true, format: 'cjs', external: ['electron'],
+  }),
 ])
 await Promise.all([
   copyFile('node_modules/@fontsource-variable/inter/LICENSE', 'dist/Inter-LICENSE.txt'),

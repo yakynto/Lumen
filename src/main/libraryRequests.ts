@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import type { LibraryAction } from '../types/library'
+import { playlistCoverMaxBytes, type LibraryAction } from '../types/library'
 import type { TrackKey } from '../types/track'
 
 function record(value: unknown): Record<string, unknown> {
@@ -56,13 +56,16 @@ export function parseLibraryAction(raw: unknown): LibraryAction {
   if (kind === 'played') return { kind, track: parseTrackKey(track) }
   if (kind === 'playlistTrack' && typeof value === 'boolean') return { kind, id: positiveId(id), track: parseTrackKey(track), value }
   if (kind === 'addTracksToPlaylists') {
-    const { playlistIds, tracks, newPlaylistName } = record(raw)
+    const { playlistIds, tracks, newPlaylistName, newPlaylistCover } = record(raw)
     if (!Array.isArray(playlistIds) || !Array.isArray(tracks) || !tracks.length) throw new Error('Invalid playlist selection')
     if (newPlaylistName !== undefined && (typeof newPlaylistName !== 'string' ||
         newPlaylistName.length > 80 || !newPlaylistName.trim())) throw new Error('Invalid playlist name')
     if (!playlistIds.length && newPlaylistName === undefined) throw new Error('Missing destination playlist')
+    if (newPlaylistCover !== undefined && (newPlaylistName === undefined || !(newPlaylistCover instanceof ArrayBuffer) ||
+        newPlaylistCover.byteLength < 12 || newPlaylistCover.byteLength > playlistCoverMaxBytes)) throw new Error('Invalid playlist cover')
     return { kind, playlistIds: [...new Set(Array.from(playlistIds, positiveId))], tracks: Array.from(tracks, parseTrackKey),
-      ...(newPlaylistName === undefined ? {} : { newPlaylistName: newPlaylistName.trim() }) }
+      ...(newPlaylistName === undefined ? {} : { newPlaylistName: newPlaylistName.trim() }),
+      ...(newPlaylistCover === undefined ? {} : { newPlaylistCover }) }
   }
   throw new Error('Invalid library action')
 }

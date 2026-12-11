@@ -1,38 +1,37 @@
 import { create } from 'zustand'
-import { defaults, type AppSettings } from '../types/settings'
-import { ThemeManager } from '../themes/ThemeManager'
+import { defaults, type AppSettings, type SettingsPatch } from '../types/settings'
+import type { OverlaySettings } from '../types/overlaySettings'
 import { ThemeRegistry } from '../themes/ThemeRegistry'
 import type { CustomTheme } from '../types/customTheme'
 import type { CustomThemeUpdate } from '../types/desktop'
 import { motion } from '../renderer/MotionController'
+import { themeTransition } from '../renderer/ThemeTransition'
 
 interface Preferences extends AppSettings {
   customThemes: CustomTheme[]
-  save(patch: Partial<AppSettings> | 'reset'): Promise<void>
+  save(patch: SettingsPatch | 'reset' | 'reset-overlay'): Promise<void>
   setCollapsed(value: boolean): void
   setPanel(value: boolean): void
   setPlaybackRate(value: AppSettings['playbackRate']): void
 }
 
 let previewTheme: CustomTheme | null = null
-let captionFrame = 0
-let requestedCaption: string | null = null
+let pendingTheme: { theme: string } | undefined
 let committed = defaults
+let liveOverlay: OverlaySettings | undefined
 type InstantKey = 'panel' | 'collapsed' | 'playbackRate'
 const instantDraft: Partial<Pick<AppSettings, InstantKey>> = {}
 const instantWrites = new Map<InstantKey, Promise<void>>()
 
 export function previewCustomTheme(theme: CustomTheme | null) {
+  if (!theme && !previewTheme) return
   previewTheme = theme
-  ThemeManager.apply(document.documentElement, usePreferences.getState(), false, theme)
-  const caption = theme ? ThemeRegistry.photoDefinition(theme).tokens.text : null
-  if (caption === requestedCaption) return
-  requestedCaption = caption
-  if (captionFrame) return
-  captionFrame = requestAnimationFrame(() => {
-    captionFrame = 0
-    void window.lumen.previewCaptionColor(requestedCaption).catch(error => console.error('Caption preview:', error))
-  })
+  themeTransition.apply(document.documentElement, usePreferences.getState(), { duration: 0, easing: 'linear' }, theme)
+}
+
+function applyTheme(settings: AppSettings) {
+  const timing = motion.themeTiming()
+  themeTransition.apply(document.documentElement, settings, previewTheme ? { ...timing, duration: 0 } : timing, previewTheme)
 }
 
 function applyAppearance(settings: AppSettings) {
@@ -40,14 +39,15 @@ function applyAppearance(settings: AppSettings) {
   root.lang = settings.language
   root.dataset.compact = String(settings.compact)
   motion.apply(settings.motion)
-  ThemeManager.apply(root, settings, motion.allows('themes') && !previewTheme, previewTheme, motion.duration('palette'))
+  applyTheme(settings)
   root.style.setProperty('--glow-opacity', String(settings.glowIntensity / 100))
 }
 
 export function acceptPreferences(settings: AppSettings) {
-  committed = settings
-  applyAppearance(settings)
-  usePreferences.setState({ ...settings, ...instantDraft })
+  committed = liveOverlay ? { ...settings, overlay: liveOverlay } : settings
+  const visible = { ...committed, ...pendingTheme }
+  applyAppearance(visible)
+  usePreferences.setState({ ...visible, ...instantDraft })
 }
 
 let writes: Promise<void> = Promise.resolve()
@@ -62,10 +62,25 @@ export function changeCustomThemes(operation: () => Promise<CustomThemeUpdate>):
   return result
 }
 
-function save(patch: Partial<AppSettings> | 'reset'): Promise<void> {
+function save(patch: SettingsPatch | 'reset' | 'reset-overlay'): Promise<void> {
+  const request = typeof patch === 'object' && patch.theme ? { theme: patch.theme } : undefined
+  if (request) {
+    pendingTheme = request
+    applyTheme({ ...usePreferences.getState(), ...request })
+    usePreferences.setState(request)
+  }
   const result = writes.then(async () => {
-    const settings = await window.lumen.updateSettings(patch)
-    acceptPreferences(settings)
+    try {
+      const settings = await window.lumen.updateSettings(patch)
+      if (pendingTheme === request) pendingTheme = undefined
+      acceptPreferences(settings)
+    } catch (error) {
+      if (request && pendingTheme === request) {
+        pendingTheme = undefined
+        acceptPreferences(committed)
+      }
+      throw error
+    }
   })
   writes = result.catch(() => {})
   return result
@@ -91,6 +106,12 @@ export const usePreferences = create<Preferences>(() => ({
   setPanel: value => instantPreference('panel', value),
   setPlaybackRate: value => instantPreference('playbackRate', value),
 }))
+
+window.lumen.overlay.onPreferences(overlay => {
+  liveOverlay = overlay
+  committed = { ...committed, overlay }
+  usePreferences.setState({ overlay })
+})
 
 export async function loadPreferences() {
   try {

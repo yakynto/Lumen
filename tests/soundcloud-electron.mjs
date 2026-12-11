@@ -1,4 +1,4 @@
-import { app, session, dialog, shell } from 'electron'
+import { app, BrowserWindow, nativeImage, session, dialog, shell } from 'electron'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { clickCover } from './click-cover.mjs'
+import { checkMovingProgress } from './progress-electron.mjs'
 
 app.setPath('userData', process.env.LUMEN_TEST_PROFILE)
 const live = process.env.LUMEN_TEST_LIVE === '1'
@@ -28,7 +29,9 @@ const chartTracks = [first, second, ...Array.from({ length: 6 }, (_, i) => ({
   user: { username: 'Chart Artist ' + (i + 1) },
 }))]
 const found = catalogTrack(30, 'Catalog test', 'https://soundcloud.com/forss/catalog-test')
-const waveTrack = { ...catalogTrack(91, 'Statistics SoundCloud', 'https://soundcloud.com/forss/statistics'), duration: 4000 }
+const waveArtwork = 'https://i1.sndcdn.com/wave-fixture.jpg'
+const waveTrack = { ...catalogTrack(91, 'Statistics SoundCloud', 'https://soundcloud.com/forss/statistics'),
+  duration: 4000, artwork_url: waveArtwork }
 const waveBlocked = { ...catalogTrack(73, 'Unavailable Wave track', 'https://soundcloud.com/forss/blocked'), policy: 'SNIP' }
 const likesProfile = 'https://soundcloud.com/likes-fixture'
 const likesAvatar = 'https://i1.sndcdn.com/likes-fixture.jpg'
@@ -41,6 +44,11 @@ app.once('ready', () => {
   if (!live) {
   const sdk = readFileSync(new URL('./fixtures/widget-api.js', import.meta.url), 'utf8')
   session.defaultSession.protocol.handle('https', request => {
+    if (request.url === waveArtwork) {
+      const bitmap = Buffer.from([8, 120, 227, 255])
+      const bytes = nativeImage.createFromBitmap(Buffer.concat(Array(64).fill(bitmap)), { width: 8, height: 8 }).toJPEG(90)
+      return new Response(bytes, { headers: { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*' } })
+    }
     if (request.url === 'https://w.soundcloud.com/player/api.js') {
       return new Response('window.fixturePlaylistRetry = ' + playlistRetry + ';\n' + sdk,
         { headers: { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' } })
@@ -162,8 +170,30 @@ app.once('browser-window-created', (_event, win) => {
         }
         assert.equal((await read('window.lumen.status()')).trackCount, 0)
         await capture('wave-home')
+        if (!live) {
+          await read('window.lumen.updateSettings({ overlay: { nowPlaying: true, notificationSeconds: 6 } })')
+          win.minimize()
+        }
         await click('[data-wave-toggle]')
         await wait("navigator.mediaSession.playbackState === 'playing' && !!document.querySelector('#soundcloud-playback-widget') && Number(document.querySelector('.player-bar .progress input')?.value) > 250", 25_000)
+        if (!live) {
+          let toast
+          for (let attempt = 0; attempt < 60 && !toast; attempt++) {
+            toast = BrowserWindow.getAllWindows().find(window => window.getTitle() === 'Lumen Now Playing')
+            if (!toast) await delay(50)
+          }
+          assert.ok(toast)
+          const notice = `document.querySelector('.now-playing strong')?.textContent === ${JSON.stringify(waveTrack.title)} &&
+            document.querySelector('.now-playing .overlay-identity > span')?.textContent === 'Forss' &&
+            document.querySelector('.now-playing img')?.naturalWidth > 0`
+          for (let attempt = 0; attempt < 60 && !await toast.webContents.executeJavaScript(notice); attempt++) await delay(50)
+          assert.equal(await toast.webContents.executeJavaScript(notice), true)
+          assert.equal(toast.isFocused(), false)
+          assert.equal(win.isMinimized(), true)
+          await read('window.lumen.updateSettings({ overlay: { nowPlaying: false } })')
+          win.restore()
+          console.log('PASS · Now Playing shows Wave track, artist and cached SoundCloud artwork while Lumen is minimized')
+        }
         if (process.env.LUMEN_TEST_SCREENSHOT) {
           contents.debugger.attach('1.3')
           try {
@@ -176,6 +206,49 @@ app.once('browser-window-created', (_event, win) => {
         }
         if (!live) {
           assert.equal(await read('navigator.mediaSession.metadata.title'), waveTrack.title)
+          await click('#enter-fullscreen')
+          await wait("document.querySelectorAll('.full-player .full-header .wave-player-actions button').length === 3")
+          const waveRects = await read(`[...document.querySelectorAll('.full-player .wave-player-actions button')].map(button => {
+            const r = button.getBoundingClientRect()
+            return { x: r.x, y: r.y, width: r.width, height: r.height }
+          })`)
+          assert.ok(waveRects.every(rect => rect.width === 32 && rect.height === 32 && rect.y === waveRects[0].y))
+          assert.equal(waveRects[1].x - waveRects[0].x, 34)
+          assert.equal(waveRects[2].x - waveRects[1].x, 34)
+          assert.equal(await read(`(() => {
+            const pencil = document.getElementById('edit-fullscreen-layout').getBoundingClientRect()
+            const wave = document.querySelector('.full-player .wave-full-actions').getBoundingClientRect()
+            return pencil.left > innerWidth / 2 && pencil.right <= wave.left && Math.abs(pencil.top + pencil.height / 2 - (wave.top + wave.height / 2)) < .5
+          })()`), true)
+          await click('#edit-fullscreen-layout')
+          await wait("!!document.querySelector('.full-player [data-layout-part=wave-settings][data-follows-classic]')")
+          const positionedWave = await read(`['wave-dislike','wave-rebuild','wave-settings'].map(id => {
+            const r = document.querySelector('.full-player [data-layout-part="' + id + '"]').getBoundingClientRect()
+            return { x: r.x, y: r.y, width: r.width, height: r.height }
+          })`)
+          assert.ok(positionedWave.every((rect, index) => Object.keys(rect).every(key => Math.abs(rect[key] - waveRects[index][key]) < .5)))
+          await click('#exit-fullscreen')
+          await wait("!document.querySelector('.full-player')")
+          console.log('PASS · Classic Wave controls stay compact and keep their positions in the layout editor')
+          await click('.nav-item[aria-label="Настройки"]')
+          await click('[data-category="fullscreen"]')
+          const activate = option => read(`(() => {
+            const select = document.querySelector('.layout-library select')
+            select.value = ${JSON.stringify(option)}
+            select.dispatchEvent(new Event('change', { bubbles: true }))
+          })()`)
+          for (const preset of ['Horizontal', 'Minimal', 'Cinematic']) {
+            await activate(preset)
+            await click('#open-fullscreen-preview')
+            await wait(`document.querySelector('.full-player .layout-canvas')?.dataset.adaptivePreset === '${preset}' &&
+              [...document.querySelectorAll('.full-player .layout-item[data-layout-part^=wave-]:not([hidden])')].length === 4`)
+            await click('#exit-fullscreen')
+            await wait("!document.querySelector('.full-player')")
+          }
+          await activate('Classic')
+          await click('.nav-item[aria-label="Главная"]')
+          await wait("!!document.querySelector('[data-wave-toggle]')")
+          console.log('PASS · All three adaptive presets retain Wave actions in live playback')
           await click('.player-bar .play-key')
           const comparePlayer = () => read(`(() => {
             const bar = document.querySelector('.player-bar')
@@ -224,6 +297,26 @@ app.once('browser-window-created', (_event, win) => {
           await click('.player-bar [aria-label="Поставить дизлайк в Wave"]')
           await wait("!!document.querySelector('.player-bar [aria-label=\"Отменить дизлайк в Wave\"][aria-pressed=true]')")
           assert.equal(await read('window.lumen.waveDisliked(' + waveKey + ')'), true)
+          await read('window.lumen.updateSettings({ overlay: { mode: "expanded" } })')
+          await read('window.lumen.overlay.preview()')
+          const overlay = BrowserWindow.getAllWindows().find(window => window.getTitle() === 'Lumen Overlay')
+          const overlayRead = expression => overlay.webContents.executeJavaScript(expression, true)
+          async function waitOverlay(expression) {
+            for (let attempt = 0; attempt < 60; attempt++) {
+              if (await overlayRead(expression)) return
+              await delay(50)
+            }
+            assert.fail('Expected SoundCloud overlay condition: ' + expression)
+          }
+          await waitOverlay(`document.querySelector('.overlay-identity strong')?.textContent === ${JSON.stringify(waveTrack.title)} &&
+            !!document.querySelector('.overlay-wave') && document.querySelector('.overlay-cover img')?.naturalWidth > 0`)
+          assert.equal(await overlayRead("document.querySelector('.overlay-tools select') === null"), true)
+          await overlayRead(`document.querySelector('[aria-label="Отменить дизлайк"]').click()`)
+          await wait("!!document.querySelector('.player-bar [aria-label=\"Поставить дизлайк в Wave\"]')")
+          await overlayRead(`document.querySelector('[aria-label="Дизлайк в Wave"]').click()`)
+          await wait("!!document.querySelector('.player-bar [aria-label=\"Отменить дизлайк в Wave\"][aria-pressed=true]')")
+          await overlayRead('window.lumenOverlay.command({ kind: "hide" })')
+          console.log('PASS · Overlay shares the SoundCloud artwork and Wave reactions without a second player')
           assert.equal(await read('navigator.mediaSession.metadata.title'), waveTrack.title)
           await wait("(async () => (await window.lumen.statistics('all')).metrics.plays === 1)()", 12_000)
           assert.equal((await read('window.lumen.library()')).tracks.some(track => track.trackId === String(waveBlocked.id)), false)
@@ -427,8 +520,8 @@ app.once('browser-window-created', (_event, win) => {
           const copy = row.querySelector('.search-track-copy')
           const time = row.querySelector('.search-track-time')
           const box = cover.getBoundingClientRect()
-          return getComputedStyle(row).boxShadow === 'none' && getComputedStyle(cover).borderBottomLeftRadius === '0px' &&
-            Math.abs(box.width / box.height - 1.08) < .02 && parseFloat(getComputedStyle(copy).paddingLeft) > 0 &&
+          return getComputedStyle(row).boxShadow === 'none' && parseFloat(getComputedStyle(cover).borderBottomLeftRadius) > 0 &&
+            Math.abs(box.width / box.height - 1) < .02 && parseFloat(getComputedStyle(copy).paddingLeft) > 0 &&
             parseFloat(getComputedStyle(time).paddingRight) > 0
         })()`), true)
         await showImport()
@@ -534,6 +627,7 @@ app.once('browser-window-created', (_event, win) => {
         assert.equal(await read(favorite('82')), true)
         await likesMenu('Добавить в очередь')
         await wait("document.querySelectorAll('.queue-row').length >= 2")
+        await wait("JSON.parse(localStorage.getItem('lumen-playback-v1'))?.position > 200")
         console.log('Profile likes:', importedLikes.name, '→ 2 tracks from two pages, refresh, playback, shuffle, favorite and queue')
         app.quit()
         return
@@ -740,6 +834,7 @@ app.once('browser-window-created', (_event, win) => {
       const trackButton = '.track-play[aria-label=' + JSON.stringify('Воспроизвести · ' + single.title) + ']'
       await click(trackButton)
       await wait(`navigator.mediaSession.metadata?.title === ${JSON.stringify(single.title)} && navigator.mediaSession.playbackState === 'playing' && ${position} > 200`, 27000)
+      await checkMovingProgress(read, '.player-bar .progress input')
       await click('.play-key')
       await wait("navigator.mediaSession.playbackState === 'paused'")
       console.log('Playlist import:', library.playlists[0].name, '→', library.playlists[0].tracks.length, 'tracks')
@@ -805,9 +900,13 @@ app.once('browser-window-created', (_event, win) => {
       await read("window.lumen.updateLibrary({kind: 'createPlaylist', name: 'Поиск'})")
       await read("window.dispatchEvent(new Event('focus'))")
       await click(currentRow + ' .track-menu-anchor > button')
-      await wait("Array.from(document.querySelectorAll('.track-menu .menu-playlists button')).some(b => b.title === 'Поиск')")
-      await click('.track-menu .menu-playlists button[title="Поиск"]')
+      await click('.track-menu-add-playlist')
+      await wait("!!document.querySelector('.add-to-playlists-dialog:modal button[aria-label=\"Добавить в «Поиск»\"]')")
+      await click('.add-to-playlists-dialog button[aria-label="Добавить в «Поиск»"]')
+      await wait("!!document.querySelector('.add-to-playlists-dialog:modal button[aria-label=\"Добавлено в «Поиск»\"]:disabled')")
       assert.equal((await read('window.lumen.library()')).playlists.find(list => list.name === 'Поиск').tracks[0].trackId, target.trackId)
+      await click('.add-to-playlists-dialog button[aria-label="Закрыть"]')
+      await wait("!document.querySelector('.add-to-playlists-dialog')")
       await click(currentRow + ' .search-track-play')
       await wait("navigator.mediaSession.playbackState === 'paused'")
       if (live) {
@@ -886,12 +985,45 @@ app.once('browser-window-created', (_event, win) => {
           if (first.offsetTop !== second.offsetTop) throw new Error('Recommendations must stay in one row')
           return second.getBoundingClientRect().left - first.getBoundingClientRect().left
         })()`)
-        await click('.recommendation-next')
-        await wait(`Math.abs(${viewport}.scrollLeft - ${stride}) < 1 && !${arrow('previous')}.hidden`)
-        await click('.recommendation-next')
-        await wait(`${arrow('next')}.hidden`)
+        const frames = await read(`(async () => {
+          const viewport = ${viewport}
+          const next = ${arrow('next')}
+          const previous = ${arrow('previous')}
+          const start = performance.now()
+          const result = []
+          next.click()
+          while (performance.now() - start < 2500) {
+            const now = await new Promise(requestAnimationFrame)
+            result.push([now - start, viewport.scrollLeft, Number(getComputedStyle(previous).opacity)])
+            if (!viewport.hasAttribute('data-carousel-scrolling')) return result
+          }
+          throw new Error('Carousel animation did not finish: ' + JSON.stringify(result.slice(-3)))
+        })()`)
+        assert.ok(frames.filter(([, x]) => x > 0 && x < stride - 1).length >= 2)
+        assert.ok(frames.some(([, , opacity]) => opacity > 0 && opacity < 1))
+        assert.ok(frames.at(-1)[0] >= 350 && Math.abs(frames.at(-1)[1] - stride) < 1)
+        await click('.recommendation-previous')
+        await wait(`${viewport}.scrollLeft === 0 && !${viewport}.hasAttribute('data-carousel-scrolling')`)
+        const fadeOut = await read(`(async () => {
+          const next = ${arrow('next')}
+          next.click()
+          next.click()
+          const deadline = performance.now() + 2500
+          while (performance.now() < deadline) {
+            await new Promise(requestAnimationFrame)
+            const opacity = Number(getComputedStyle(next).opacity)
+            if (next.hidden && opacity > 0 && opacity < 1) return true
+            if (next.hidden && opacity === 0) return false
+          }
+          return false
+        })()`)
+        assert.equal(fadeOut, true)
+        await wait(`${arrow('next')}.hidden && !${viewport}.hasAttribute('data-carousel-scrolling')`)
+        assert.ok(await read(`Math.abs(${viewport}.scrollLeft - (${viewport}.scrollWidth - ${viewport}.clientWidth)) < 1`))
         await click('.recommendation-previous')
         await wait(`Math.abs(${viewport}.scrollLeft - ${stride}) < 1 && !${arrow('next')}.hidden`)
+        await read(`${arrow('next')}.click(); ${arrow('previous')}.click()`)
+        await wait(`Math.abs(${viewport}.scrollLeft - ${stride}) < 1 && !${viewport}.hasAttribute('data-carousel-scrolling')`)
         const bounds = await read(`(() => {
           const rect = ${viewport}.getBoundingClientRect()
           return { x: Math.round(rect.left + 40), y: Math.round(rect.top + 40) }

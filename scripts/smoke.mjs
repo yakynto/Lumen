@@ -15,12 +15,18 @@ const reportOnly = process.argv.includes('--soundcloud-playlist-report')
 const favoritesOnly = process.argv.includes('--favorites-view')
 const statistics = process.argv.includes('--statistics')
 const customThemes = process.argv.includes('--custom-themes')
+const themeTransition = process.argv.includes('--theme-transition')
 const motion = process.argv.includes('--motion')
+const overlay = process.argv.includes('--overlay')
+const layout = process.argv.includes('--layout')
 const wave = process.argv.includes('--wave')
 const soundCloud = process.argv.includes('--soundcloud') || process.argv.includes('--soundcloud-live') || recommendations || likesOnly || reportOnly || wave
 const zapret = process.argv.includes('--zapret') || process.argv.includes('--zapret-live')
 const test = statistics ? '../tests/statistics-electron.mjs' : customThemes ? '../tests/custom-themes-electron.mjs'
+  : themeTransition ? '../tests/theme-transition-electron.mjs'
   : motion ? '../tests/motion-electron.mjs'
+  : layout ? '../tests/layout-electron.mjs'
+  : overlay ? '../tests/overlay-electron.mjs'
   : zapret ? '../tests/zapret-electron.mjs' : soundCloud ? '../tests/soundcloud-electron.mjs' : '../tests/launch.mjs'
 await writeFile(join(harness, 'main.mjs'), 'import ' + JSON.stringify(new URL(test, import.meta.url).href))
 const live = process.argv.includes('--soundcloud-live') || process.argv.includes('--zapret-live') || recommendations
@@ -44,9 +50,10 @@ try {
     process.exitCode = await launch({ LUMEN_TEST_LIKES: '', LUMEN_TEST_FAVORITES_VIEW: favoritesOnly ? 'check' : '' },
       zapret ? 115000 : recommendations ? 175000 : soundCloud ? 85000 : 35000)
   }
-  if (!process.exitCode && !soundCloud && !zapret) {
+  if (!process.exitCode && !soundCloud && !zapret && !themeTransition) {
     process.exitCode = await launch(customThemes ? { LUMEN_TEST_CUSTOM_THEMES: 'restart' }
       : statistics ? { LUMEN_TEST_STATISTICS: 'restart' } : motion ? { LUMEN_TEST_MOTION: 'restart' }
+        : overlay ? { LUMEN_TEST_OVERLAY: 'restart' } : layout ? { LUMEN_TEST_LAYOUT: 'restart' }
         : favoritesOnly ? { LUMEN_TEST_FAVORITES_VIEW: 'restart' } : { LUMEN_TEST_LOCAL_RESTART: '1' }, 15000)
   }
   if (!process.exitCode && soundCloud && !live && !reportOnly && !wave) {

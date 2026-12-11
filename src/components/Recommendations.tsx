@@ -12,6 +12,13 @@ import type { TrackActions } from './TrackList'
 import { Empty, IconButton } from './ui'
 import { motion } from '../renderer/MotionController'
 
+type CarouselScroll = {
+  element: HTMLDivElement
+  target: number
+  velocity: number
+  frame: number
+}
+
 function chartDescription(source: ChartSource) {
   if (source.provider === 'listenbrainz') return t('Мировые прослушивания участников ListenBrainz')
   const region = new Intl.DisplayNames([locale()], { type: 'region' })
@@ -25,6 +32,7 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
 } & ({ onViewAll: () => void; onBack?: never } | { onBack: () => void; onViewAll?: never })) {
   const { result, loading, failed, load, hide } = useRecommendations()
   const viewport = useRef<HTMLDivElement>(null)
+  const scrolling = useRef<CarouselScroll | undefined>(undefined)
   const heading = useRef<HTMLHeadingElement>(null)
   const [edges, setEdges] = useState({ previous: false, next: false })
   const saved = new Map(library.map(track => [trackKey(track), track]))
@@ -58,13 +66,28 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
     setEdges(old => old.previous === previous && old.next === next ? old : { previous, next })
   }
 
+  function cancelScroll() {
+    const active = scrolling.current
+    if (!active) return
+    cancelAnimationFrame(active.frame)
+    active.element.removeAttribute('data-carousel-scrolling')
+    scrolling.current = undefined
+  }
+
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element) return
-    const observer = new ResizeObserver(updateEdges)
+    let width = element.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (width !== element.clientWidth) {
+        width = element.clientWidth
+        cancelScroll()
+      }
+      updateEdges()
+    })
     observer.observe(element)
     updateEdges()
-    return () => observer.disconnect()
+    return () => { observer.disconnect(); cancelScroll() }
   }, [tracks.length, loading])
 
   function step(direction: -1 | 1) {
@@ -73,8 +96,40 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
     if (!element || !first || !second) return
     const stride = second.getBoundingClientRect().left - first.getBoundingClientRect().left
     if (stride <= 0) return
-    const index = Math.round(element.scrollLeft / stride) + direction
-    element.scrollTo({ left: index * stride, behavior: motion.allowsSmoothScroll() ? 'smooth' : 'instant' })
+    const previous = scrolling.current
+    const max = element.scrollWidth - element.clientWidth
+    const index = Math.round((previous?.target ?? element.scrollLeft) / stride) + direction
+    const target = Math.max(0, Math.min(max, index * stride))
+    if (previous?.target === target) return
+    const from = element.scrollLeft
+    const distance = target - from
+    const duration = motion.carouselDuration()
+    if (!duration || Math.abs(distance) < .5) {
+      cancelScroll()
+      element.scrollTo({ left: target, behavior: 'instant' })
+      return
+    }
+
+    if (previous) cancelAnimationFrame(previous.frame)
+    const limit = 3 * Math.abs(distance) / duration
+    const velocity = Math.max(-limit, Math.min(limit, previous?.velocity ?? 0))
+    // Break the current snap only while Motion writes intermediate scroll positions.
+    element.setAttribute('data-carousel-scrolling', '')
+    const active: CarouselScroll = { element, target, velocity, frame: 0 }
+    scrolling.current = active
+    const started = performance.now()
+    const advance = (now: number) => {
+      const progress = motion.carouselDuration() ? Math.min(1, Math.max(0, (now - started) / duration)) : 1
+      // Enter at the current velocity and end at rest, including when a click changes the destination.
+      const p2 = progress * progress, p3 = p2 * progress
+      const tangent = velocity * duration
+      const position = from + distance * (3 * p2 - 2 * p3) + tangent * (p3 - 2 * p2 + progress)
+      active.velocity = (distance * (6 * progress - 6 * p2) + tangent * (3 * p2 - 4 * progress + 1)) / duration
+      element.scrollTo({ left: position, behavior: 'instant' })
+      if (progress === 1) cancelScroll()
+      else active.frame = requestAnimationFrame(advance)
+    }
+    active.frame = requestAnimationFrame(advance)
   }
 
   function play(shuffle: boolean) {
@@ -116,6 +171,7 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
         <IconButton icon={Play} label={t('Воспроизвести подборку')} disabled={!playable.length} onClick={() => play(false)} />
         <IconButton icon={Shuffle} label={t('Перемешать подборку')} disabled={playable.length < 2} onClick={() => play(true)} />
         <IconButton icon={RefreshCw} label={t('Обновить рекомендации')} disabled={loading} onClick={() => {
+          cancelScroll()
           viewport.current?.scrollTo({ left: 0, behavior: 'instant' })
           void load(true)
         }} />
@@ -136,9 +192,10 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
     </p>}
     {tracks.length > 0 || loading ? all ? cards : <div className="recommendation-carousel">
       <IconButton icon={ChevronLeft} className="recommendation-arrow recommendation-previous"
-        label={t('Предыдущая рекомендация')} aria-controls="recommendation-viewport" hidden={!edges.previous} onClick={() => step(-1)} />
+        label={t('Предыдущая рекомендация')} aria-controls="recommendation-viewport" hidden={!edges.previous}
+        tabIndex={edges.previous ? 0 : -1} aria-hidden={!edges.previous} onClick={() => step(-1)} />
       <div id="recommendation-viewport" className="recommendation-viewport" ref={viewport} tabIndex={-1}
-        onScroll={updateEdges} onKeyDown={event => {
+        onScroll={updateEdges} onWheel={cancelScroll} onPointerDown={cancelScroll} onKeyDown={event => {
           if (event.target !== event.currentTarget || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
           event.preventDefault()
           step(event.key === 'ArrowLeft' ? -1 : 1)
@@ -146,7 +203,8 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
         {cards}
       </div>
       <IconButton icon={ChevronRight} className="recommendation-arrow recommendation-next"
-        label={t('Следующая рекомендация')} aria-controls="recommendation-viewport" hidden={!edges.next} onClick={() => step(1)} />
+        label={t('Следующая рекомендация')} aria-controls="recommendation-viewport" hidden={!edges.next}
+        tabIndex={edges.next ? 0 : -1} aria-hidden={!edges.next} onClick={() => step(1)} />
     </div> : empty}
   </section>
 }

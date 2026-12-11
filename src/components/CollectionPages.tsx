@@ -9,7 +9,6 @@ import { favoritesSorts, type AppSettings } from '../types/settings'
 import type { HistoryEntry, LibrarySnapshot, LibraryTrack, Playlist } from '../types/library'
 import { trackKey } from '../types/track'
 import { PageHeader } from './LibraryPages'
-import { AddToPlaylistsDialog } from './AddToPlaylistsDialog'
 import { PlaylistMenu } from './PlaylistMenu'
 import { SearchTrackList } from './SearchTrackList'
 import { SoundCloudPlaylistDialog } from './SoundCloudPlaylistDialog'
@@ -28,7 +27,6 @@ export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
   const save = usePreferences(state => state.save)
   const [query, setQuery] = useState('')
   const sort = usePreferences(state => state.favoritesSort)
-  const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState(false)
   const favorites = tracks.filter(track => track.favorite)
   if (sort === 'recent' || sort === 'oldest') {
@@ -91,7 +89,7 @@ export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
     </div>
     {chosen.length > 0 && <div className="toolbar favorite-selection-bar">
       <span role="status">{t('Выбрано: {tracks}', { tracks: countLabel(chosen.length) })}</span>
-      <button type="button" className="button primary" disabled={removing} onClick={() => setAdding(true)}>
+      <button type="button" className="button primary" disabled={removing} onClick={() => actions.addToPlaylists(chosen, exitSelection)}>
         <ListPlus size={15} />{t('Добавить в плейлист')}
       </button>
       <button type="button" className="button" disabled={removing} onClick={() => { void removeChosen() }}>
@@ -109,8 +107,6 @@ export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
         <SearchTrackList tracks={rows} actions={actions} selected={selected} selection={selection}
           layout="covers" label={t('Любимые треки')} loading={false} />
       </div> : <Empty icon={Music2} title={empty} />}
-    {adding && <AddToPlaylistsDialog tracks={chosen} playlists={actions.playlists} close={() => setAdding(false)}
-      complete={() => { setAdding(false); exitSelection() }} />}
   </>
 }
 

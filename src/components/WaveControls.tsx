@@ -6,6 +6,7 @@ import { wavePlayback } from '../store/usePlayback'
 import { openWaveSettings } from '../store/useWavePreferences'
 import { trackKey, type TrackKey } from '../types/track'
 import { IconButton } from './ui'
+import type { LayoutSlot } from './LayoutCanvas'
 
 export function WaveDislike({ track }: { track: TrackKey }) {
   const { providerId, trackId } = track
@@ -15,10 +16,16 @@ export function WaveDislike({ track }: { track: TrackKey }) {
   const value = reaction?.id === id && reaction.value
   useEffect(() => {
     let active = true
-    void window.lumen.waveDisliked({ providerId, trackId }).then(value => {
-      if (active) setReaction({ id, value })
-    }).catch(() => {})
-    return () => { active = false }
+    let revision = 0
+    const refresh = () => {
+      const request = ++revision
+      void window.lumen.waveDisliked({ providerId, trackId }).then(value => {
+        if (active && request === revision) setReaction({ id, value })
+      }).catch(() => {})
+    }
+    refresh()
+    const dispose = window.lumen.onWaveChanged(refresh)
+    return () => { active = false; dispose() }
   }, [id, providerId, trackId])
   return <IconButton icon={ThumbsDown} disabled={pending} label={t(value ? 'Отменить дизлайк в Wave' : 'Поставить дизлайк в Wave')}
     aria-pressed={value} onClick={() => {
@@ -34,10 +41,14 @@ export function WaveBadge() {
   return <span className="wave-badge"><AudioLines size={12} aria-hidden="true" />Lumen Wave</span>
 }
 
-export function WaveControls({ track }: { track?: TrackKey | undefined }) {
+export function WaveControls({ track, slot }: { track?: TrackKey | undefined; slot?: LayoutSlot }) {
+  const dislike = track ? <WaveDislike track={track} /> :
+    slot ? <IconButton icon={ThumbsDown} disabled label={t('Поставить дизлайк в Wave')} /> : null
+  const rebuild = <IconButton icon={RefreshCw} label={t('Перестроить очередь Wave')} onClick={wavePlayback.rebuild} />
+  const settings = <IconButton icon={SlidersHorizontal} label={t('Настройки Wave')} onClick={openWaveSettings} />
   return <div className="wave-player-actions" aria-label="Lumen Wave">
-    {track && <WaveDislike track={track} />}
-    <IconButton icon={RefreshCw} label={t('Перестроить очередь Wave')} onClick={wavePlayback.rebuild} />
-    <IconButton icon={SlidersHorizontal} label={t('Настройки Wave')} onClick={openWaveSettings} />
+    {slot ? slot('wave-dislike', dislike) : dislike}
+    {slot ? slot('wave-rebuild', rebuild) : rebuild}
+    {slot ? slot('wave-settings', settings) : settings}
   </div>
 }

@@ -159,7 +159,112 @@ app.once('browser-window-created', (_event, win) => {
       assert.deepEqual(both.sources.map(source => source.name), ['local', 'soundcloud'])
       assert.ok(both.genres.some(genre => genre.name === 'Ambient'))
 
-      await nav('Статистика')
+      const week = await read("window.lumen.statistics('week')")
+      const today = week.days.find(day => day.day === week.range.through)
+      const fixture = new DatabaseSync(join(app.getPath('userData'), 'library.sqlite'))
+      fixture.prepare('INSERT INTO statistics_hours(session_id,day,hour,ms) SELECT id,?,12,90000 FROM statistics_sessions LIMIT 1')
+        .run(week.range.from)
+      fixture.close()
+      await nav('Главная')
+      await wait("document.querySelector('.home-activity-chart') && document.querySelector('.home-resume')")
+      const number = new Intl.NumberFormat('ru-RU')
+      const activityValues = () => read("Array.from(document.querySelectorAll('.home-activity-summary dd'), node => node.textContent)")
+      const todayValues = [number.format(Math.round((today?.ms ?? 0) / 60_000)), number.format(today?.plays ?? 0)]
+      assert.deepEqual(await activityValues(), todayValues)
+      assert.deepEqual(await read("Array.from(document.querySelector('.home-activity-body').children, node => node.className)"),
+        ['home-activity-summary', 'home-activity-track', 'home-activity-chart'])
+      const leader = week.dayTracks.find(track => track.day === week.range.through)
+      const trackTitle = () => read("document.querySelector('.home-activity-track-copy strong').textContent")
+      assert.equal(await trackTitle(), leader.title)
+      assert.equal(await read("document.querySelectorAll('.home-activity-chart li').length"), 7)
+      const chosenDate = () => read("document.querySelector('.home-activity-summary time').dateTime")
+      assert.equal(await chosenDate(), week.range.through)
+      const activityBounds = () => read("['.home-activity', '.home-activity-chart'].map(selector => document.querySelector(selector).getBoundingClientRect().toJSON())")
+      const bounds = await activityBounds()
+      await click('.home-activity-chart li:first-child button > span:last-child')
+      assert.equal(await chosenDate(), week.range.from)
+      assert.deepEqual(await activityValues(), ['2', '0'])
+      assert.equal(await trackTitle(), 'Нет прослушиваний')
+      assert.equal(await read("document.querySelector('.home-activity-track-cover').disabled"), true)
+      assert.equal(await read("document.querySelector('.home-activity-chart li:first-child button').getAttribute('aria-pressed')"), 'true')
+      assert.equal((await read("window.lumen.statistics('week')")).days.find(day => day.day === week.range.from).ms, 90_000)
+      await click('.home-activity-chart li:nth-child(2) button')
+      assert.deepEqual(await activityValues(), ['0', '0'])
+      await click('.home-activity-chart li:last-child button')
+      assert.deepEqual(await activityValues(), todayValues)
+      assert.equal(await trackTitle(), leader.title)
+      assert.deepEqual(await activityBounds(), bounds)
+      const cleanup = new DatabaseSync(join(app.getPath('userData'), 'library.sqlite'))
+      cleanup.prepare('DELETE FROM statistics_hours WHERE day=? AND hour=12').run(week.range.from)
+      cleanup.close()
+      const layout = () => read(`(() => {
+        const resume = document.querySelector('.home-resume').getBoundingClientRect()
+        const activity = document.querySelector('.home-activity').getBoundingClientRect()
+        const player = document.querySelector('.player-bar').getBoundingClientRect()
+        const center = document.querySelector('.player-center').getBoundingClientRect()
+        const main = document.querySelector('.main-view')
+        return { paired: Math.abs(resume.height - activity.height) < 1 && resume.right < activity.left,
+          stacked: resume.bottom < activity.top, fits: main.scrollWidth === main.clientWidth,
+          centered: Math.abs((center.left + center.right - player.left - player.right) / 2) < 1 }
+      })()`)
+      const screenshot = async suffix => {
+        if (process.env.LUMEN_TEST_SCREENSHOT) {
+          await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+          await writeFile(process.env.LUMEN_TEST_SCREENSHOT + suffix, (await contents.capturePage()).toPNG())
+        }
+      }
+      assert.deepEqual(await layout(), { paired: true, stacked: false, fits: true, centered: true })
+      const chartLayout = () => read(`(() => {
+        const chart = document.querySelector('.home-activity-chart')
+        const body = chart.parentElement.getBoundingClientRect()
+        const sections = [...chart.parentElement.children].map(node => node.getBoundingClientRect())
+        const bars = Array.from(chart.querySelectorAll('.home-activity-bar'), node => node.getBoundingClientRect())
+        return {
+          gaps: bars.slice(1).map((bar, i) => bar.left - bars[i].right),
+          barWidth: bars[0].width,
+          inset: body.right - chart.getBoundingClientRect().right,
+          summaryInset: sections[0].left - body.left,
+          oneRow: sections.every((section, i) => Math.abs(section.top + section.height / 2 - sections[0].top - sections[0].height / 2) < 1 &&
+            (i === 0 || section.left >= sections[i - 1].right)),
+        }
+      })()`)
+      const reference = await chartLayout()
+      assert.equal(reference.inset, 0)
+      assert.equal(reference.summaryInset, 0)
+      win.setSize(1680, 900)
+      await wait('innerWidth >= 1600')
+      const wide = await chartLayout()
+      assert.equal(wide.oneRow, true)
+      assert.deepEqual(wide.gaps, Array(6).fill(6))
+      assert.ok(wide.barWidth > 17 && wide.barWidth >= reference.barWidth)
+      assert.deepEqual(await read(`(() => {
+        const activity = document.querySelector('.home-activity')
+        const cover = activity.querySelector('.home-activity-track-cover').getBoundingClientRect()
+        return [cover.width, cover.height, ...['h2', '.home-activity-totals dd', '.home-activity-track-copy strong',
+          '.home-activity-chart button', '.home-activity-heading button'].map(selector =>
+            getComputedStyle(activity.querySelector(selector)).fontSize)]
+      })()`), [44, 44, '20px', '28px', '14px', '11px', '13px'])
+      await screenshot('-home.png')
+      win.setSize(680, 600)
+      await wait('innerWidth <= 700')
+      assert.deepEqual(await layout(), { paired: false, stacked: true, fits: true, centered: true })
+      const narrow = await chartLayout()
+      assert.equal(narrow.inset, 0)
+      assert.equal(narrow.summaryInset, 0)
+      assert.ok(narrow.gaps.every(gap => gap === narrow.gaps[0]))
+      await screenshot('-home-narrow.png')
+      contents.setZoomFactor(1.25)
+      await wait('innerWidth < 600')
+      assert.deepEqual(await layout(), { paired: false, stacked: true, fits: true, centered: true })
+      assert.equal(await read(`document.querySelector('.brand').getBoundingClientRect().right <
+        document.querySelector('.title-search').getBoundingClientRect().left`), true)
+      contents.setZoomFactor(1)
+      win.setSize(1320, 820)
+      await click('.home-activity-track-cover')
+      await wait("navigator.mediaSession.playbackState === 'playing'")
+      assert.equal(await read("navigator.mediaSession.metadata.title"), leader.title)
+      await click('.player-bar .play-key')
+      await click('.home-activity-heading button')
       await wait("document.querySelector('.statistics-ring')")
       assert.equal(await read("document.querySelector('.statistics-metrics dd').textContent"), '0')
       assert.ok(await read("[...document.querySelectorAll('.statistics-ranking-values small')].some(node => node.textContent === '0 мин')"))

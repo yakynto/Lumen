@@ -60,6 +60,11 @@ export function resolveMotion(settings: MotionSettings, systemReducesMotion = fa
   }
 }
 
+export function overlayMotionTiming(profile: ReturnType<typeof resolveMotion>) {
+  const duration = profile.reduce || profile.performance ? 125 : profile.ultra ? 190 : 175
+  return Math.round(duration * 100 / profile.speed)
+}
+
 export function motionWith(base: MotionSettings, value: unknown): MotionSettings {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid motion settings')
   const result = { ...base, groups: { ...base.groups } }

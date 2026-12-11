@@ -3,6 +3,13 @@ import { channels, type DesktopAPI } from '../types/desktop'
 import type { DropEvent, ImportProgress } from '../types/library'
 import type { LikesImportProgress } from '../types/soundcloudImport'
 import { zapretChannels as zapret } from '../types/zapret'
+import { overlayChannels as overlay } from '../types/overlay'
+
+function subscribe<T extends unknown[]>(channel: string, listener: (...args: T) => void) {
+  const receive = (_event: Electron.IpcRendererEvent, ...args: T) => listener(...args)
+  ipcRenderer.on(channel, receive)
+  return () => { ipcRenderer.removeListener(channel, receive) }
+}
 
 const dropListeners = new Set<(event: DropEvent) => void>()
 const visibilityListeners = new Set<(visible: boolean) => void>()
@@ -39,6 +46,17 @@ document.addEventListener('drop', async event => {
 }, true)
 
 const desktop: DesktopAPI = {
+  overlay: {
+    sourceReady: () => ipcRenderer.invoke(overlay.sourceReady),
+    onDemand: listener => subscribe(overlay.demand, listener),
+    onCommand: listener => subscribe(overlay.command, listener),
+    publish: update => ipcRenderer.send(overlay.publish, update),
+    status: () => ipcRenderer.invoke(overlay.read),
+    onStatus: listener => subscribe(overlay.status, listener),
+    onPreferences: listener => subscribe(overlay.preferences, listener),
+    preview: () => ipcRenderer.invoke(overlay.preview),
+    capture: active => ipcRenderer.invoke(overlay.capture, active),
+  },
   onWindowVisibility: listener => {
     visibilityListeners.add(listener)
     if (windowVisible !== undefined) listener(windowVisible)
@@ -59,6 +77,8 @@ const desktop: DesktopAPI = {
   duplicateCustomTheme: (id, name) => ipcRenderer.invoke(channels.duplicateCustomTheme, id, name),
   importCustomTheme: () => ipcRenderer.invoke(channels.importCustomTheme),
   exportCustomTheme: id => ipcRenderer.invoke(channels.exportCustomTheme, id),
+  importFullscreenLayout: () => ipcRenderer.invoke(channels.importFullscreenLayout),
+  exportFullscreenLayout: layout => ipcRenderer.invoke(channels.exportFullscreenLayout, layout),
   deleteCustomTheme: id => ipcRenderer.invoke(channels.deleteCustomTheme, id),
   zapret: {
     snapshot: () => ipcRenderer.invoke(zapret.snapshot),
@@ -100,7 +120,7 @@ const desktop: DesktopAPI = {
   waveDisliked: track => ipcRenderer.invoke(channels.waveDisliked, track),
   waveDislike: (track, disliked) => ipcRenderer.invoke(channels.waveDislike, track, disliked),
   resetWaveProfile: () => ipcRenderer.invoke(channels.resetWaveProfile),
-  onWaveChanged: listener => { ipcRenderer.on(channels.waveChanged, () => listener()) },
+  onWaveChanged: listener => subscribe(channels.waveChanged, listener),
   wavePreferences: () => ipcRenderer.invoke(channels.wavePreferences),
   saveWaveSettings: settings => ipcRenderer.invoke(channels.saveWaveSettings, settings),
   recommendations: mode => ipcRenderer.invoke(channels.recommendations, mode),

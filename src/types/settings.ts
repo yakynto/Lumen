@@ -1,6 +1,7 @@
 import { defaultThemeId, ThemeRegistry } from '../themes/ThemeRegistry'
 import { defaultMotion, motionWith, type MotionSettings } from './motion'
 import { defaultPlaybackRate, playbackRates, type PlaybackRate } from './playbackSpeed'
+import { overlayDefaults, overlaySettingsWith, type OverlaySettings } from './overlaySettings'
 
 export const defaultShortcuts = {
   search: 'Ctrl+KeyK', play: 'Space', mute: 'KeyM', next: 'KeyN', previous: 'KeyP',
@@ -59,7 +60,10 @@ export interface AppSettings extends FullscreenAppearance {
   disabledProviders: string[]
   hotkeys: boolean
   shortcuts: Record<ShortcutAction, string>
+  overlay: OverlaySettings
 }
+
+export type SettingsPatch = Partial<Omit<AppSettings, 'overlay'>> & { overlay?: Partial<OverlaySettings> }
 
 export const defaults: AppSettings = {
   ...fullscreenDefaults,
@@ -74,7 +78,7 @@ export const defaults: AppSettings = {
   favoritesSort: 'recent',
   panel: true, glow: true, glowIntensity: 42, animations: true, autoScan: false,
   motion: defaultMotion,
-  disabledProviders: [], hotkeys: true, shortcuts: defaultShortcuts,
+  disabledProviders: [], hotkeys: true, shortcuts: defaultShortcuts, overlay: overlayDefaults,
 }
 
 const keys = /^(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Key[A-Z]|Digit[0-9]|Arrow(?:Up|Down|Left|Right)|Space|F(?:[2-8]|10))$/
@@ -114,6 +118,9 @@ export function settingsWith(base: AppSettings, value: unknown): AppSettings {
       }
       case 'motion':
         result.motion = motionWith(base.motion, input)
+        break
+      case 'overlay':
+        result.overlay = overlaySettingsWith(base.overlay, input)
         break
       case 'language':
         if (input !== 'ru' && input !== 'en') throw new Error('Invalid language')

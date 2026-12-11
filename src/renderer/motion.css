@@ -1,10 +1,66 @@
 /* The controller owns timings; selectors below own which properties can move. */
 @keyframes motion-in { from { opacity: var(--motion-start-opacity, .66); } }
 @keyframes artwork-in { from { opacity: 0; } }
-@keyframes wallpaper-out { to { opacity: 0; } }
+
+:root {
+  --motion-background-color-transition: background-color var(--motion-control) var(--motion-easing);
+  --motion-border-color-transition: border-color var(--motion-control) var(--motion-easing);
+  --motion-color-transition: color var(--motion-control) var(--motion-easing);
+  --motion-fill-transition: fill var(--motion-control) var(--motion-easing);
+  --motion-stroke-transition: stroke var(--motion-control) var(--motion-easing);
+}
+:root[data-theme-changing] {
+  /* Removing these properties also cancels color transitions already running when the palette changes. */
+  --motion-background-color-transition: --theme-no-transition 0s;
+  --motion-border-color-transition: --theme-no-transition 0s;
+  --motion-color-transition: --theme-no-transition 0s;
+  --motion-fill-transition: --theme-no-transition 0s;
+  --motion-stroke-transition: --theme-no-transition 0s;
+}
 
 :root[data-motion-controls] .speed-stepper output {
   animation: motion-in var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-controls]:not([data-motion-hidden]) .recommendation-carousel .recommendation-arrow {
+  transition: var(--motion-background-color-transition), var(--motion-color-transition), var(--motion-border-color-transition),
+    opacity var(--motion-control) var(--motion-easing), scale var(--motion-control) var(--motion-easing),
+    display var(--motion-control) allow-discrete;
+}
+@starting-style {
+  :root[data-motion-controls]:not([data-motion-hidden]) .recommendation-carousel .recommendation-arrow:not([hidden]) { opacity: 0; }
+}
+:root[data-motion-controls]:not([data-motion-soft]) .recommendation-arrow:not([hidden]):hover { scale: 1.06; }
+:root[data-motion-controls]:not([data-motion-soft]) .recommendation-arrow:not([hidden]):active { scale: .94; }
+:root[data-motion-statistics] :is(.home-activity-summary dd > span, .home-activity-track-copy) {
+  display: inline-block;
+  animation: motion-in var(--motion-item) var(--motion-easing) backwards;
+}
+:root[data-motion-statistics]:not([data-motion-hidden]) .home-activity-bar {
+  transition: opacity var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-statistics]:not([data-motion-hidden]) .home-activity-chart button {
+  transition: var(--motion-color-transition);
+}
+:root[data-motion-controls] .home-activity-track-cover {
+  transition: opacity var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-controls] .nav-item::before,
+:root[data-motion-controls] .home-resume-play,
+:root[data-motion-controls] .transport-mode::after,
+:root[data-motion-wave] .wave-visual {
+  transition: opacity var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-controls]:not([data-motion-soft]) .nav-item::before {
+  transition: opacity var(--motion-control) var(--motion-easing), transform var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-controls]:not([data-motion-soft]) :is(.nav-item, .player-bar .transport button, .wave-toggle) > svg {
+  transition: transform var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-controls]:not([data-motion-soft]) :is(.nav-item, .player-bar .transport button, .wave-toggle):enabled:hover > svg {
+  transform: translateY(-1px);
+}
+:root[data-motion-controls]:not([data-motion-soft]) :is(.player-bar .transport button, .wave-toggle):enabled:active > svg {
+  transform: scale(.91);
 }
 :root[data-motion-controls]:not([data-motion-soft]) .speed-rail > i {
   transition: transform var(--motion-control) var(--motion-easing);
@@ -39,23 +95,32 @@
   animation: motion-in var(--motion-item) var(--motion-easing) backwards;
 }
 :root[data-motion-track] .motion-track-copy { animation: motion-in var(--motion-cover) var(--motion-easing) backwards; }
+:is(.home-resume, .player-identity) .motion-track-copy { --motion-start-opacity: .42; }
 :root[data-motion-track] .cover-layer[data-ready='true'] { animation: artwork-in var(--motion-cover) var(--motion-easing) backwards; }
 :root:not([data-motion-track]) .cover-rear { display: none; }
-:root[data-motion-glow] .artwork-light { transition: --artwork-tint var(--motion-palette) var(--motion-easing); }
-:root[data-motion-glow] .full-ambient-light { transition: --ambient-tint var(--motion-palette) var(--motion-easing); }
+:root[data-motion-glow] .artwork-light { transition: --artwork-tint var(--motion-artwork-color) var(--motion-easing); }
+:root[data-motion-glow] .full-layout[data-background-source='artwork'] .full-ambient-light {
+  transition: --ambient-tint var(--motion-artwork-color) var(--motion-easing);
+}
 
-:root:not([data-motion-controls], [data-theme-changing]) :is(button, input, select, .track-row, .search-track-row),
+:root:not([data-motion-controls]) :is(button, input, select, .track-row, .search-track-row),
 :root:is(:not([data-motion-controls]), [data-motion-reduced]) :is(.settings-row input[type='checkbox'], .zap-section input[role='switch'])::before,
 :root:is(:not([data-motion-controls]), [data-motion-reduced]) .settings-row input[type='checkbox']::after {
   transition: none;
 }
 :root[data-motion-favorites] button[aria-pressed] svg.lucide-heart {
   fill: transparent;
-  transition: fill var(--motion-control) var(--motion-easing), stroke var(--motion-control) var(--motion-easing);
+  transition: var(--motion-fill-transition), var(--motion-stroke-transition);
 }
 :root[data-motion-favorites] button[aria-pressed='true'] svg.lucide-heart { fill: currentColor; }
 :root[data-motion-controls] :is(.track-card-item, .search-track-covers .search-track-row) > .track-menu-anchor > button {
   transition: opacity var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-cards]:not([data-motion-soft]) .home-playlists .vinyl-disc {
+  transition: transform var(--motion-overlay) var(--motion-easing);
+}
+:root[data-motion-cards]:not([data-motion-soft]) .home-playlists .playlist-card:is(:hover, :focus-visible) .vinyl-disc {
+  transform: translateX(calc(4px * var(--motion-strength))) rotate(7deg);
 }
 
 :root[data-motion-cards]:not([data-motion-soft]) .playlist-grid .vinyl-disc { transition: translate var(--motion-overlay) var(--motion-easing); }
@@ -138,30 +203,13 @@
   transition: opacity var(--motion-control) var(--motion-easing);
 }
 
-:root[data-motion-themes][data-theme-changing],
-:root[data-motion-themes][data-theme-changing] :where(.titlebar, .sidebar, .track-panel, .panel-heading,
-  .player-bar, .settings-group, .settings-provider, .theme-card, .full-preview-player, .button, .icon-button, .nav-item,
-  .track-row, .search-track-row, .search-track-list, .app-notice, .cover, .select, .search-box) {
-  transition: background-color var(--motion-palette) var(--motion-easing), color var(--motion-palette) var(--motion-easing),
-    border-color var(--motion-palette) var(--motion-easing);
-}
-:root[data-motion-themes][data-theme-changing] .full-player {
-  transition: background-color var(--motion-palette) var(--motion-easing), color var(--motion-palette) var(--motion-easing);
-}
-:root[data-motion-themes][data-theme-changing][data-motion-fullscreen] .full-player {
-  transition: background-color var(--motion-palette) var(--motion-easing), color var(--motion-palette) var(--motion-easing),
-    opacity var(--motion-fullscreen) var(--motion-easing);
-}
-:root[data-motion-themes] #lumen-wallpaper[data-motion-wallpaper-in] {
-  animation: artwork-in var(--motion-palette) var(--motion-easing);
-}
-:root[data-motion-themes] .theme-wallpaper-out {
-  animation: wallpaper-out var(--motion-palette) var(--motion-easing) forwards;
-}
-:root:not([data-motion-themes]) .theme-wallpaper-out { display: none; }
-
 :root:not([data-motion-wave]) .wave-visual i,
 :root[data-motion-soft] .wave-visual i { animation: none; }
+:root[data-motion-soft] .wave-visual i:nth-child(n + 4) { display: none; }
+:root[data-motion-soft] :is(.home-resume, .home-playlists .playlist-card, .player-bar) > .artwork-atmosphere {
+  opacity: calc(var(--glow-opacity, .42) * var(--artwork-opacity-factor) * .55);
+}
+:root[data-motion-mode='ultra']:not([data-motion-soft]) .home-wave .wave-visual i { --wave-tint: 25%; }
 :root:not([data-motion-loading]) :is(.search-track-skeleton i, .playlist-import-status svg) { animation: none; }
 :root[data-motion-loading]:not([data-motion-soft], [data-motion-hidden]) :is(.search-track-skeleton, .playlist-import-status)[data-motion-visible] :is(i, svg) {
   animation-play-state: running;
@@ -184,7 +232,7 @@
   background: color-mix(in srgb, var(--card), transparent var(--theme-panel-transparency, 0%));
 }
 :root[data-motion-controls] .motion-mode-card {
-  transition: background-color var(--motion-control) var(--motion-easing), border-color var(--motion-control) var(--motion-easing);
+  transition: var(--motion-background-color-transition), var(--motion-border-color-transition);
 }
 .motion-mode:hover .motion-mode-card { background: color-mix(in srgb, var(--hover), transparent var(--theme-panel-transparency, 0%)); }
 .motion-mode > input:checked + .motion-mode-card { border-color: var(--accent); }

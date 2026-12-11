@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, AudioLines, ChartNoAxesColumn, Check, Cloud, Database, Download, FolderOpen, Keyboard, Monitor, Network,
+import { Activity, AudioLines, ChartNoAxesColumn, Check, Cloud, Database, Download, FolderOpen, Keyboard, Layers, Monitor, Network,
   Palette, Play, RotateCcw, Search, Settings, Upload } from 'lucide-react'
 import { ZapretPage } from './zapret/ZapretPage'
 import { acceptPreferences, usePreferences } from '../store/preferences'
@@ -13,6 +13,7 @@ import { ImportFolders } from './CollectionPages'
 import { LocalTrackRemoval } from './LocalTrackRemoval'
 import { ProviderIcon } from './ui'
 import { FullscreenPreview } from './Player'
+import { LayoutLibrary } from './LayoutLibrary'
 import { ThemePicker } from './ThemePicker'
 import { CustomThemes } from './CustomThemes'
 import { defaultThemeId } from '../themes/ThemeRegistry'
@@ -20,12 +21,14 @@ import type { LibraryTrack } from '../types/library'
 import { SettingRange, SettingsSubsection } from './SettingsControls'
 import { WaveSettings } from './WaveSettings'
 import { MotionSettings } from './MotionSettings'
+import { OverlaySettings } from './OverlaySettings'
 import '../renderer/settingsWorkspace.css'
 
 const categories = [
   ['general', 'Основные', 'General', Settings], ['appearance', 'Внешний вид', 'Appearance', Palette],
   ['motion', 'Анимации', 'Animations', Activity],
   ['playback', 'Воспроизведение', 'Playback', Play], ['fullscreen', 'Полноэкранный плеер', 'Fullscreen player', Monitor],
+  ['overlay', 'Оверлей', 'Overlay', Layers],
   ['wave', 'Lumen Wave', 'Lumen Wave', AudioLines], ['local', 'Локальная музыка', 'Local music', FolderOpen],
   ['providers', 'Провайдеры', 'Providers', Cloud], ['shortcuts', 'Горячие клавиши', 'Shortcuts', Keyboard],
   ['statistics', 'Статистика', 'Statistics', ChartNoAxesColumn], ['zapret', 'Zapret', 'Zapret', Network],
@@ -84,8 +87,8 @@ const fullscreenStyleNames: Record<FullscreenStyle, [string, string]> = {
   'ambient-glow': ['Ambient Glow', 'Ambient Glow'],
 }
 
-export function SettingsPage({ openFullscreen, track, removeTrack }: {
-  openFullscreen: () => void; track: LibraryTrack | undefined; removeTrack: (track: LibraryTrack) => void
+export function SettingsPage({ openFullscreen, openLayout, track, removeTrack }: {
+  openFullscreen: () => void; openLayout: () => void; track: LibraryTrack | undefined; removeTrack: (track: LibraryTrack) => void
 }) {
   const [category, selectCategory] = useState<Category>(() => {
     try { return categories.find(([id]) => id === localStorage.getItem(selectionKey))?.[0] ?? 'general' }
@@ -308,6 +311,11 @@ export function SettingsPage({ openFullscreen, track, removeTrack }: {
     </Group>
     <Group id="motion" title={title('motion')}><MotionSettings /></Group>
     <Group id="fullscreen" title={title('fullscreen')}>
+      <LayoutLibrary openEditor={() => {
+        const write = fullscreenWrite.current
+        if (write) void write.then(openLayout, () => {})
+        else openLayout()
+      }} />
       <section className="settings-fullscreen" aria-labelledby="settings-fullscreen-heading">
         <h3 id="settings-fullscreen-heading">{tr('Оформление и размеры', 'Layout and sizing')}</h3>
         <fieldset className="fullscreen-style-picker">
@@ -416,6 +424,7 @@ export function SettingsPage({ openFullscreen, track, removeTrack }: {
         </article>
       })}
     </Group>
+    <Group id="overlay" title={title('overlay')}><OverlaySettings active={category === 'overlay'} /></Group>
     <Group id="shortcuts" title={title('shortcuts')}>
       {toggle('hotkeys', tr('Горячие клавиши в окне', 'In-app shortcuts'))}
       {shortcutActions.map(action => <div className="settings-row" key={action}>

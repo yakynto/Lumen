@@ -3,8 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AudioLines, Clock3, ExternalLink, EyeOff, FolderOpen, FolderSearch, GripVertical, Heart, Info, ListEnd, ListPlus,
   MoreHorizontal, Music2, Pause, Play, Trash2, X } from 'lucide-react'
-import { trackKey } from '../types/track'
-import type { LibraryTrack, Playlist } from '../types/library'
+import { trackKey, type TrackKey } from '../types/track'
+import type { LibraryTrack } from '../types/library'
 import { artistName, Cover, duration, Empty, IconButton, ProviderIcon } from './ui'
 import { canPlay, playback, startWave, useCurrentTrack, useIsPlaying } from '../store/usePlayback'
 import { useReorderDrag } from './reorderDrag'
@@ -28,8 +28,7 @@ export function menuPlacement(button: HTMLButtonElement) {
 export interface TrackActions {
   select: (track: LibraryTrack) => void
   favorite: (track: LibraryTrack) => void
-  playlistTrack: (id: number, track: LibraryTrack, value: boolean) => void
-  playlists: Playlist[]
+  addToPlaylists: (tracks: readonly TrackKey[], complete?: () => void) => void
   sourceName: (id: string) => string
   play: (track: LibraryTrack, queue?: LibraryTrack[]) => void
   enqueue: (track: LibraryTrack, next?: boolean) => void
@@ -137,16 +136,10 @@ export function TrackMenu({ track, actions, queue, onRemove, onHide, toggleCurre
       typeof track.metadata.artistCredit === 'string' ? track.metadata.artistCredit : track.artist ?? ''))}>
         <AudioLines size={15} />{t('Запустить волну по исполнителю')}
       </button>}
-      {actions.playlists.length > 0 && <div className="menu-playlists">
-        <small>{t("Плейлисты")}</small>
-        {actions.playlists.map(playlist => {
-          const included = playlist.tracks.some(item => trackKey(item) === trackKey(track))
-          return <button key={playlist.id} type="button" title={playlist.name}
-            onClick={() => run(() => actions.playlistTrack(playlist.id, track, !included))}>
-            <ListPlus size={15} /><span className="truncate">{included ? t("Убрать из: ") : t("В: ")}{playlist.name}</span>
-          </button>
-        })}
-      </div>}
+      <button className="menu-divider track-menu-add-playlist" type="button"
+        onClick={() => run(() => actions.addToPlaylists([track]))}>
+        <ListPlus size={15} aria-hidden="true" />{t('Добавить в плейлист')}
+      </button>
       {onRemove && <button type="button" onClick={() => run(() => onRemove(track))}><X size={15} />{t("Убрать из плейлиста")}</button>}
       {onHide && <button type="button" onClick={() => run(() => onHide(track))}><EyeOff size={15} />{t("Скрыть рекомендацию")}</button>}
       {!track.searchOnly && ['local', 'soundcloud'].includes(track.providerId) && <button className="menu-divider" type="button" onClick={() => run(() => actions.remove(track))}>

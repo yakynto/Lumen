@@ -21,23 +21,24 @@ export function ProviderIcon({ provider, size = 13 }: { provider: string; size?:
   return <Icon size={size} strokeWidth={1.65} aria-hidden="true" />
 }
 
-export function Cover({ track, className = '', animated = false, large = false }: {
-  track?: Pick<Track, 'artwork'> | undefined; className?: string; animated?: boolean; large?: boolean
+export function Cover({ track, className = '', animated = false, large = false, children }: {
+  track?: Pick<Track, 'artwork'> | undefined; className?: string; animated?: boolean; large?: boolean; children?: ReactNode
 }) {
-  if (animated) return <AnimatedCover url={track?.artwork ?? null} className={className} large={large} />
-  return <StaticCover url={track?.artwork ?? null} className={className} />
+  if (animated) return <AnimatedCover url={track?.artwork ?? null} className={className} large={large}>{children}</AnimatedCover>
+  return <StaticCover url={track?.artwork ?? null} className={className}>{children}</StaticCover>
 }
 
-function StaticCover({ url, className }: { url: string | null; className: string }) {
+function StaticCover({ url, className, children }: { url: string | null; className: string; children?: ReactNode }) {
   const [broken, setBroken] = useState<string>()
   const show = url && url !== broken
   return <div className={'cover ' + className}>
     {show ? <img className="cover-image" src={url} alt="" draggable={false} onError={() => setBroken(url)} />
       : <Disc3 size={20} strokeWidth={1.4} aria-hidden="true" />}
+    {children}
   </div>
 }
 
-function AnimatedCover({ url, className, large }: { url: string | null; className: string; large: boolean }) {
+function AnimatedCover({ url, className, large, children }: { url: string | null; className: string; large: boolean; children?: ReactNode }) {
   const [broken, setBroken] = useState<string>()
   const [fallback, setFallback] = useState<string>()
   const preferred = url && large && url !== fallback ? featureArtwork(url) : url
@@ -78,6 +79,7 @@ function AnimatedCover({ url, className, large }: { url: string | null; classNam
           <Disc3 size={20} strokeWidth={1.45} aria-hidden="true" />
         </span>
     })}
+    {children}
   </div>
 }
 

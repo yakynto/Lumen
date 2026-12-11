@@ -9,6 +9,7 @@ import { ProviderManager } from '../core/ProviderManager'
 import { openDatabase } from '../database/database'
 import { TrackLibrary } from '../library/TrackLibrary'
 import { parsePlaylists } from '../library/playlistTransfer'
+import { layoutFile, layoutFileLimit, readLayoutFile } from '../types/fullscreenLayout'
 import { LocalProvider, audioExtensions } from '../providers/LocalProvider'
 import { SoundCloudProvider } from '../providers/SoundCloudProvider'
 import { SoundCloudWebSearch } from '../providers/soundcloud/WebSearch'
@@ -29,7 +30,7 @@ import { publicLink } from '../providers/soundcloud/links'
 import { desktopStatus } from '../services/desktopStatus'
 import { channels, type ImportResult } from '../types/desktop'
 import { chartLinks } from '../types/recommendations'
-import type { BatchImportResult, LibraryAction } from '../types/library'
+import { playlistCoverMaxBytes, type BatchImportResult, type LibraryAction } from '../types/library'
 import type { Track } from '../types/track'
 import { defaults, settingsWith, type AppSettings } from '../types/settings'
 import { ThemeManager } from '../themes/ThemeManager'
@@ -42,7 +43,8 @@ import { currentIdentity, openLocalFile } from '../services/localFile'
 import { audioTrackId, serveAudio } from './audioProtocol'
 import { StatisticsJournal } from '../library/StatisticsJournal'
 import { parseListeningCheckpoint, parseStatisticsPeriod, StatisticsReader } from './statisticsRequests'
-import { artworkHash, assertRequest, assetPath, csp, entryURL, widgetCsp } from './security'
+import { artworkHash, assertRequest, assetPath, csp, entryURL, overlayCsp, widgetCsp } from './security'
+import { OverlayController } from './OverlayController'
 import { registerZapret } from './zapretIPC'
 import { ZapretManager } from '../zapret/ZapretManager'
 import { zapretChannels } from '../types/zapret'
@@ -91,6 +93,17 @@ function requestSoundCloudLikes(url: string, options: RequestInit): Promise<Resp
 async function directory(path: string): Promise<string | null> {
   try { return (await lstat(path)).isDirectory() ? await realpath(path) : null }
   catch { return null }
+}
+
+function decodePlaylistCover(data: Buffer) {
+  const png = data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+  const jpeg = data.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
+  if (!(png || jpeg)) throw new Error('Cover format is invalid')
+  const image = nativeImage.createFromBuffer(data)
+  if (image.isEmpty()) throw new Error('Invalid cover')
+  const { width, height } = image.getSize()
+  const bytes = image.resize(width >= height ? { width: Math.min(width, 768) } : { height: Math.min(height, 768) }).toPNG()
+  return { bytes, mime: 'image/png', hash: createHash('sha256').update(bytes).digest('hex') }
 }
 
 async function start(): Promise<void> {
@@ -148,7 +161,7 @@ async function start(): Promise<void> {
     if (!path) return new Response(null, { status: 404 })
     try {
       const bytes = await readFile(join(root, path))
-      return respond(bytes, mime[extname(path)]!)
+      return respond(bytes, mime[extname(path)]!, path === 'overlay.html' ? overlayCsp : csp)
     } catch {
       return new Response(null, { status: 404 })
     }
@@ -241,9 +254,7 @@ async function start(): Promise<void> {
   })
   mainWindow = window
   let captionColor = initialTheme.text
-  let captionPreview: string | null = null
-  function syncCaption(savedColor: string) {
-    const color = captionPreview ?? savedColor
+  function syncCaption(color: string) {
     if (color === captionColor) return
     window.setTitleBarOverlay(chrome(color))
     captionColor = color
@@ -276,21 +287,36 @@ async function start(): Promise<void> {
   function setLogin(value: boolean) {
     if (systemLogin) app.setLoginItemSettings({ openAtLogin: value, name: 'app.lumen.desktop', path: process.execPath })
   }
-  function commitSettings(next: AppSettings, themeChanged = false) {
+  const writePreferences = db.prepare(`INSERT INTO app_preferences(id,value) VALUES(1,?)
+    ON CONFLICT(id) DO UPDATE SET value=excluded.value`)
+  const overlay = new OverlayController(window, settings, fileURLToPath(new URL('../preload/overlay.cjs', import.meta.url)),
+    patch => { commitSettings(settingsWith(settings, { overlay: patch })) },
+    location => {
+      const next = { ...settings, overlay: { ...settings.overlay, location } }
+      writePreferences.run(JSON.stringify(next))
+      hasSettings = true
+      return settings = next
+    })
+  const closeOverlay = () => overlay.dispose()
+  app.once('before-quit', closeOverlay)
+  function commitSettings(next: AppSettings, themeChanged = false, strictShortcut = true) {
+    const shortcut = overlay.prepareShortcut(next, strictShortcut)
+    try { writePreferences.run(JSON.stringify(next)) }
+    catch (error) { shortcut(false); throw error }
+    shortcut()
     if (settings.login !== next.login) setLogin(next.login)
     const disabledChanged = settings.disabledProviders.join(',') !== next.disabledProviders.join(',')
     const stopScan = settings.autoScan && (!next.autoScan || next.disabledProviders.includes('local'))
     const scanningChanged = settings.autoScan !== next.autoScan ||
       settings.disabledProviders.includes('local') !== next.disabledProviders.includes('local')
-    db.prepare(`INSERT INTO app_preferences(id,value) VALUES(1,?)
-      ON CONFLICT(id) DO UPDATE SET value=excluded.value`).run(JSON.stringify(next))
     if (themeChanged || settings.theme !== next.theme || settings.background !== next.background) {
       const tokens = ThemeManager.resolve(next).tokens
       window.setBackgroundColor(tokens.bg)
-      syncCaption(tokens.text)
+      // The visible title bar follows the frames sent by the renderer.
     }
     settings = next
     hasSettings = true
+    overlay.apply(next)
     window.webContents.setZoomFactor(settings.scale / 100)
     syncTray()
     if (disabledChanged) {
@@ -310,7 +336,6 @@ async function start(): Promise<void> {
   }
   window.webContents.on('did-finish-load', () => {
     window.webContents.setZoomFactor(settings.scale / 100)
-    captionPreview = null
     syncCaption(ThemeManager.resolve(settings).tokens.text)
     publishVisibility(windowVisible)
   })
@@ -495,8 +520,7 @@ async function start(): Promise<void> {
     validate(event, args, 1)
     const color = args[0]
     if (color !== null && (typeof color !== 'string' || !themeColor.test(color))) throw new Error('Invalid caption color')
-    captionPreview = color
-    syncCaption(ThemeManager.resolve(settings).tokens.text)
+    syncCaption(color ?? ThemeManager.resolve(settings).tokens.text)
   })
   ipcMain.handle(channels.customThemes, (event, ...args: unknown[]) => {
     validate(event, args)
@@ -547,6 +571,33 @@ async function start(): Promise<void> {
       return { themes, settings: commitSettings({ ...settings, theme: theme.id }, true) }
     } finally { await handle.close() }
   })
+  const layoutFilters = [{ name: 'Lumen Layout', extensions: ['lumenlayout', 'json'] }]
+  ipcMain.handle(channels.importFullscreenLayout, async (event, ...args: unknown[]) => {
+    validate(event, args)
+    const result = await dialog.showOpenDialog(window, { properties: ['openFile'], filters: layoutFilters })
+    if (result.canceled || !result.filePaths[0]) return null
+    const path = result.filePaths[0]
+    if (!(await lstat(path)).isFile()) throw new Error('Invalid Lumen Layout file')
+    const handle = await open(path, 'r')
+    try {
+      const file = await handle.stat()
+      const { size } = file
+      if (!file.isFile() || size < 1 || size > layoutFileLimit) throw new Error('Invalid Lumen Layout file size')
+      const bytes = Buffer.alloc(size)
+      const { bytesRead } = await handle.read(bytes, 0, size, 0)
+      if (bytesRead !== size || (await handle.stat()).size !== size) throw new Error('Lumen Layout file changed during import')
+      return readLayoutFile(JSON.parse(bytes.toString('utf8')))
+    } finally { await handle.close() }
+  })
+  ipcMain.handle(channels.exportFullscreenLayout, async (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const { name, design } = (args[0] ?? {}) as Record<string, unknown>
+    const layout = readLayoutFile({ kind: 'lumen-layout', version: 1, name, design })
+    const result = await dialog.showSaveDialog(window, { defaultPath: 'Lumen.lumenlayout', filters: layoutFilters })
+    if (result.canceled || !result.filePath) return false
+    await writeFile(result.filePath, JSON.stringify(layoutFile(layout), null, 2), 'utf8')
+    return true
+  })
   ipcMain.handle(channels.deleteCustomTheme, (event, ...args: unknown[]) => {
     validate(event, args, 1)
     customThemes.delete(args[0])
@@ -557,10 +608,11 @@ async function start(): Promise<void> {
   ipcMain.handle(channels.updateSettings, (event, ...args: unknown[]) => {
     validate(event, args, 1)
     if (args[0] === 'reset') {
-      const result = commitSettings(defaults)
+      const result = commitSettings(defaults, false, false)
       library.apply({ kind: 'historyEnabled', value: true })
       return result
     }
+    if (args[0] === 'reset-overlay') return commitSettings({ ...settings, overlay: defaults.overlay }, false, false)
     return commitSettings(settingsWith(settings, args[0]))
   })
   ipcMain.handle(channels.providerAccess, async (event, ...args: unknown[]) => {
@@ -769,7 +821,11 @@ async function start(): Promise<void> {
       return { library: library.snapshot(), removedFavorites }
     }
     if (action.kind === 'addTracksToPlaylists') {
-      const addedPlaylistTracks = withWaveFeedback(action, () => library.apply(action))!
+      const cover = action.newPlaylistCover && decodePlaylistCover(Buffer.from(action.newPlaylistCover))
+      const catalog = [...new Set(action.tracks.filter(track => track.providerId === 'soundcloud' &&
+        !library.find('soundcloud', track.trackId)).map(track => track.trackId))].map(catalogTrack)
+      const addedPlaylistTracks = withWaveFeedback(action, () => catalog.length
+        ? library.retainCatalogTracks(catalog, action, cover) : library.apply(action, cover))!
       if (addedPlaylistTracks > 0) waveChanged()
       return { library: library.snapshot(), addedPlaylistTracks }
     }
@@ -819,20 +875,14 @@ async function start(): Promise<void> {
     if (choice.canceled || !choice.filePaths[0]) return null
     const path = await realpath(choice.filePaths[0])
     const { handle, size } = await openLocalFile(path, await currentIdentity(path))
-    let bytes: Buffer
+    let data: Buffer
     try {
-      if (size < 12 || size > 8 * 1024 * 1024) throw new Error('Cover size is invalid')
-      const data = Buffer.alloc(size)
+      if (size < 12 || size > playlistCoverMaxBytes) throw new Error('Cover size is invalid')
+      data = Buffer.alloc(size)
       const { bytesRead } = await handle.read(data, 0, size, 0)
-      const png = data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
-      const jpeg = data.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
-      if (bytesRead !== size || !(png || jpeg)) throw new Error('Cover format is invalid')
-      const image = nativeImage.createFromBuffer(data)
-      if (image.isEmpty()) throw new Error('Invalid cover')
-      const { width, height } = image.getSize()
-      bytes = image.resize(width >= height ? { width: Math.min(width, 768) } : { height: Math.min(height, 768) }).toPNG()
+      if (bytesRead !== size) throw new Error('Cover file changed')
     } finally { await handle.close() }
-    library.setPlaylistCover(id, { bytes, mime: 'image/png', hash: createHash('sha256').update(bytes).digest('hex') })
+    library.setPlaylistCover(id, decodePlaylistCover(data))
     return library.snapshot()
   })
   ipcMain.handle(channels.fullscreen, async (event, ...args: unknown[]) => {
@@ -990,6 +1040,8 @@ async function start(): Promise<void> {
   })
   window.once('ready-to-show', () => window.show())
   window.on('closed', () => {
+    app.off('before-quit', closeOverlay)
+    closeOverlay()
     statisticsReader.close()
     wave.stop()
     clearTimeout(autoTimer)

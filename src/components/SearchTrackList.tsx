@@ -6,6 +6,7 @@ import type { LibraryTrack } from '../types/library'
 import { trackKey } from '../types/track'
 import { Cover, duration, IconButton, ProviderIcon } from './ui'
 import { TrackMenu, type TrackActions, type TrackSelection } from './TrackList'
+import { TrackCardCover } from './TrackCardCover'
 
 export function SearchTrackList({ tracks, actions, selected, loading, onHide, selection, layout = 'list', label = t("Результаты поиска"),
   loadingLabel = t("Поиск…") }: {
@@ -51,7 +52,7 @@ export function SearchTrackList({ tracks, actions, selected, loading, onHide, se
           aria-label={choosing ? t('Выбрать трек · ') + track.title : label + ' · ' + track.title + ' · ' + actions.sourceName(track.providerId)}
           disabled={!selection && !playable} onClick={activate}>
           <span className="search-track-artwork">
-            <Cover track={track} />
+            {layout === 'covers' ? <TrackCardCover track={track} active={active} /> : <Cover track={track} />}
             {choosing ? <span className="favorite-card-check" aria-hidden="true">{checked && <Check size={15} />}</span>
               : (!selection || playable) && <span className="search-cover-action" aria-hidden="true">
                 {pausedAction ? <Pause size={19} /> : <Play size={19} />}</span>}

@@ -43,6 +43,7 @@ export class SoundCloudAudio implements PlaybackAdapter {
   private volume = 1
   private duration = 0
   private playing = false
+  private seekTarget?: { position: number; sent: number } | undefined
   private watchdog: ReturnType<typeof setTimeout> | undefined
   private ready: ReturnType<typeof acknowledgement<WidgetSound[]>> | undefined
   private started: ReturnType<typeof acknowledgement<void>> | undefined
@@ -94,6 +95,13 @@ export class SoundCloudAudio implements PlaybackAdapter {
       clearTimeout(this.watchdog)
       this.emit({ type: type === 'PAUSE' ? 'paused' : 'ended' })
     } else if ((type === 'PLAY_PROGRESS' || type === 'SEEK') && typeof value === 'number' && Number.isFinite(value)) {
+      if (this.seekTarget) {
+        const { position, sent } = this.seekTarget
+        const elapsed = performance.now() - sent
+        // The widget may deliver progress from before seekTo while the command is in flight.
+        if (elapsed < 1200 && (value < position - 250 || value > position + elapsed + 250)) return
+        this.seekTarget = undefined
+      }
       this.emit({ type: 'time', position: Math.min(this.duration, Math.max(0, value)), duration: this.duration,
         ...(type === 'SEEK' ? { discontinuity: true } : {}), ...(!this.playing ? { sample: false } : {}) })
       if (this.playing) { this.emit({ type: 'playing' }); this.monitor() }
@@ -122,7 +130,7 @@ export class SoundCloudAudio implements PlaybackAdapter {
     if (!track || String(track.id) !== key.trackId) throw new Error(unavailable)
     this.duration = track.duration
     this.frame.command('volume', this.volume * 100)
-    if (position > 0) await this.seek(position)
+    if (position > 0) this.frame.command('seek', Math.min(this.duration, position))
     await this.resume()
   }
   async resume() {
@@ -139,7 +147,11 @@ export class SoundCloudAudio implements PlaybackAdapter {
     clearTimeout(this.watchdog)
     try { await paused.promise } catch (error) { this.loaded = false; throw error } finally { this.paused = undefined }
   }
-  async seek(ms: number) { this.frame.command('seek', Math.max(0, Math.min(this.duration, ms))) }
+  async seek(ms: number) {
+    const position = Math.max(0, Math.min(this.duration, ms))
+    this.seekTarget = { position, sent: performance.now() }
+    this.frame.command('seek', position)
+  }
   async setVolume(level: number) {
     this.volume = Math.max(0, Math.min(1, level))
     if (this.loaded) this.frame.command('volume', this.volume * 100)

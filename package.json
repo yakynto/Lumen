@@ -1,7 +1,7 @@
 {
   "name": "lumen-desktop",
   "productName": "Lumen",
-  "version": "0.17.4",
+  "version": "0.17.6",
   "private": true,
   "type": "module",
   "description": "Музыкальная медиатека Lumen для Windows",

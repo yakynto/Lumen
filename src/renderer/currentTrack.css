@@ -1,0 +1,107 @@
+@property --current-artwork-color { syntax: '<color>'; inherits: true; initial-value: #a78bfa; }
+
+.current-cover-effect {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  --current-artwork-color: var(--accent);
+}
+.current-cover-halo, .current-cover-meter { position: absolute; opacity: 0; }
+.current-cover-meter {
+  inset: auto auto 7px 7px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 25px;
+  height: 21px;
+  padding: 5px;
+  border-radius: 6px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--cover-action) 86%, var(--card));
+}
+.current-cover-meter > i {
+  width: 2px;
+  height: 11px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(var(--bar-rest));
+  transform-origin: center bottom;
+}
+.current-cover-meter > :nth-child(1) { --bar-rest: .42; --bar-peak: .83; --bar-period: .87; --bar-offset: -.14; }
+.current-cover-meter > :nth-child(2) { --bar-rest: .7; --bar-peak: 1; --bar-period: 1.15; --bar-offset: -.31; }
+.current-cover-meter > :nth-child(3) { --bar-rest: .53; --bar-peak: .9; --bar-period: .76; --bar-offset: -.43; }
+.current-cover-meter > :nth-child(4) { --bar-rest: .33; --bar-peak: .77; --bar-period: 1.28; --bar-offset: -.58; }
+
+.current-cover-halo {
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+}
+.current-cover-halo > i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    0 0 15px 3px color-mix(in oklab, var(--current-artwork-color) 85%, transparent),
+    0 0 30px 6px color-mix(in oklab, var(--current-artwork-color) 54%, transparent);
+}
+:root[data-motion-mode='ultra'] .current-cover-halo > i {
+  box-shadow:
+    0 0 17px 4px color-mix(in oklab, var(--current-artwork-color) 90%, transparent),
+    0 0 34px 7px color-mix(in oklab, var(--current-artwork-color) 63%, transparent);
+}
+
+/* Leave room for the shadow inside the carousel scrollport without moving the cards. */
+.recommendation-viewport { margin-block: -28px; padding-block: 28px; }
+.track-card > :is(strong, small), .search-track-covers :is(.search-track-copy, .search-track-time) { position: relative; }
+
+.current-cover-effect[data-current='true'] .current-cover-meter { opacity: 1; }
+:root[data-motion-glow] .current-cover-effect[data-current='true'][data-glow='true'] .current-cover-halo {
+  opacity: clamp(0, calc(var(--glow-opacity, .42) * var(--motion-strength, .65) * 2.45), .85);
+}
+:root[data-motion-glow][data-motion-mode='ultra'] .current-cover-effect[data-current='true'][data-glow='true'] .current-cover-halo {
+  opacity: clamp(0, calc(var(--glow-opacity, .42) * var(--motion-strength, .65) * 2.8), .94);
+}
+.favorites-grid .search-track-artwork:hover:has(.search-cover-action) .current-cover-meter { opacity: 0; }
+
+.track-card.is-current > strong,
+.search-track-covers .is-current .search-track-copy > strong { color: var(--accent); }
+:root[data-motion-track] :is(.track-card > strong, .search-track-covers .search-track-copy > strong) {
+  transition: color var(--motion-cover) var(--motion-easing);
+}
+:root[data-motion-track] .current-cover-meter,
+:root[data-motion-glow] .current-cover-halo {
+  transition: opacity var(--motion-cover) var(--motion-easing);
+}
+:root[data-motion-glow] .current-cover-effect {
+  transition: --current-artwork-color var(--motion-artwork-color) var(--motion-easing);
+}
+@starting-style {
+  :root[data-motion-track] .current-cover-effect[data-current='true'] .current-cover-meter,
+  :root[data-motion-glow] .current-cover-effect[data-current='true'][data-glow='true'] .current-cover-halo,
+  :root[data-motion-glow][data-motion-mode='ultra'] .current-cover-effect[data-current='true'][data-glow='true'] .current-cover-halo {
+    opacity: 0;
+  }
+}
+
+:root[data-motion-track]:not([data-motion-reduced]) .current-cover-meter > i {
+  animation: current-cover-bar calc(var(--motion-equalizer) * var(--bar-period))
+    var(--motion-equalizer-curve) calc(var(--motion-equalizer) * var(--bar-offset)) infinite alternate paused;
+}
+:root[data-motion-glow] .current-cover-effect[data-glow='true'] .current-cover-halo > i {
+  animation: current-cover-pulse var(--motion-wave-1) var(--motion-wave-1-curve) infinite alternate paused;
+}
+:root:not([data-motion-hidden]) .current-cover-effect[data-running='true'] :is(.current-cover-meter, .current-cover-halo) > i {
+  animation-play-state: running;
+}
+
+@keyframes current-cover-bar {
+  0%, 100% { transform: scaleY(var(--bar-rest)); }
+  33% { transform: scaleY(var(--bar-peak)); }
+  69% { transform: scaleY(.26); }
+}
+@keyframes current-cover-pulse {
+  from { opacity: .8; }
+  to { opacity: 1; }
+}

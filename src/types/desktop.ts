@@ -3,7 +3,8 @@ import type { BatchImportResult, DropEvent, ImportProgress, LibraryAction, Libra
 import type { TrackKey } from './track'
 import type { WidgetSound } from '../providers/soundcloud/metadata'
 import type { SearchRequest, SearchResult } from './search'
-import type { AppSettings } from './settings'
+import type { AppSettings, SettingsPatch } from './settings'
+import type { OverlayDesktopAPI } from './overlay'
 import type { CustomTheme, CustomThemeDraft, ThemeImage } from './customTheme'
 import type { ZapretAPI } from './zapret'
 import type { ListeningCheckpoint, StatisticsPeriod, StatisticsReport } from './statistics'
@@ -24,6 +25,7 @@ export const channels = {
   customThemes: 'lumen:custom-themes', stageThemeImage: 'lumen:stage-theme-image', saveCustomTheme: 'lumen:save-custom-theme',
   duplicateCustomTheme: 'lumen:duplicate-custom-theme', deleteCustomTheme: 'lumen:delete-custom-theme',
   importCustomTheme: 'lumen:import-custom-theme', exportCustomTheme: 'lumen:export-custom-theme',
+  importFullscreenLayout: 'lumen:import-fullscreen-layout', exportFullscreenLayout: 'lumen:export-fullscreen-layout',
   status: 'lumen:status', importFile: 'lumen:import-file', library: 'lumen:library',
   updateLibrary: 'lumen:update-library', importFiles: 'lumen:import-files',
   importFolders: 'lumen:import-folders', drop: 'lumen:drop', fullscreen: 'lumen:fullscreen',
@@ -67,6 +69,7 @@ export type ImportResult =
   | { status: 'failed' }
 
 export interface DesktopAPI {
+  overlay: OverlayDesktopAPI
   onWindowVisibility(listener: (visible: boolean) => void): () => void
   startWave(session: number, seed?: WaveSeed): Promise<void>
   fillWave(request: WaveRequest): Promise<WaveBatch>
@@ -74,7 +77,7 @@ export interface DesktopAPI {
   waveDisliked(track: TrackKey): Promise<boolean>
   waveDislike(track: TrackKey, disliked: boolean): Promise<void>
   resetWaveProfile(): Promise<void>
-  onWaveChanged(listener: () => void): void
+  onWaveChanged(listener: () => void): () => void
   wavePreferences(): Promise<WavePreferences>
   saveWaveSettings(settings: WaveSettings): Promise<WavePreferences>
   statistics(period: StatisticsPeriod): Promise<StatisticsReport>
@@ -88,6 +91,8 @@ export interface DesktopAPI {
   duplicateCustomTheme(id: string, name: string): Promise<CustomThemeUpdate>
   importCustomTheme(): Promise<CustomThemeUpdate | null>
   exportCustomTheme(id: string): Promise<boolean>
+  importFullscreenLayout(): Promise<Omit<NamedLayout, 'id'> | null>
+  exportFullscreenLayout(layout: Omit<NamedLayout, 'id'>): Promise<boolean>
   deleteCustomTheme(id: string): Promise<CustomThemeUpdate>
   zapret: ZapretAPI
   importSoundCloud(link: string, sounds: WidgetSound[]): Promise<number>
@@ -112,7 +117,7 @@ export interface DesktopAPI {
   openTrackSource(key: TrackKey): Promise<void>
   status(): Promise<StartupStatus>
   settings(): Promise<AppSettings | null>
-  updateSettings(patch: Partial<AppSettings> | 'reset'): Promise<AppSettings>
+  updateSettings(patch: SettingsPatch | 'reset' | 'reset-overlay'): Promise<AppSettings>
   transfer(kind: TransferKind, direction: TransferDirection): Promise<TransferResult>
   clearArtwork(): Promise<number>
   providerAccess(id: string, command: 'signIn' | 'signOut'): Promise<void>
@@ -133,3 +138,4 @@ export interface DesktopAPI {
 }
 
 export interface CustomThemeUpdate { themes: CustomTheme[]; settings: AppSettings }
+import type { NamedLayout } from './fullscreenLayout'

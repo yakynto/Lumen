@@ -22,6 +22,8 @@ export interface Playlist {
   readonly tracks: TrackKey[]
 }
 
+export const playlistCoverMaxBytes = 8 * 1024 * 1024
+
 export interface LibrarySnapshot {
   searchRevision?: number
   tracks: LibraryTrack[]
@@ -55,7 +57,7 @@ export type LibraryAction =
   | { kind: 'clearHistory' }
   | { kind: 'historyEnabled'; value: boolean }
   | { kind: 'playlistTrack'; id: number; track: TrackKey; value: boolean }
-  | { kind: 'addTracksToPlaylists'; playlistIds: number[]; tracks: TrackKey[]; newPlaylistName?: string }
+  | { kind: 'addTracksToPlaylists'; playlistIds: number[]; tracks: TrackKey[]; newPlaylistName?: string; newPlaylistCover?: ArrayBuffer }
   | { kind: 'removeLocal'; track: TrackKey }
   | { kind: 'removeLocalTracks'; tracks: TrackKey[] }
   | { kind: 'removeAllLocalTracks' }

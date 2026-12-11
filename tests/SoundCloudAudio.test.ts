@@ -67,6 +67,20 @@ describe('SoundCloud widget sessions', () => {
     expect(emit).not.toHaveBeenCalled()
   })
 
+  it('retains the requested position while the widget is still reporting pre-seek progress', async () => {
+    const { frame, adapter, emit } = await setup()
+    await adapter.seek(15_000)
+    frame.receive('PLAY_PROGRESS', 1200)
+    expect(emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'time', position: 1200 }))
+    frame.receive('SEEK', 15_000)
+    frame.receive('PLAY_PROGRESS', 15_100)
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'time', position: 15_000, discontinuity: true }))
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'time', position: 15_100 }))
+    const stop = adapter.dispose()
+    frame.receive('stopped')
+    await stop
+  })
+
   it('propagates offline, widget ERROR and readiness timeout without starting a track', async () => {
     vi.useFakeTimers()
     for (const reason of ['offline', 'error', 'timeout']) {

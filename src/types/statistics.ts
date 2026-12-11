@@ -22,6 +22,13 @@ export interface DayActivity extends Activity {
   day: string
 }
 
+export interface DayTrack extends TrackKey {
+  day: string
+  title: string
+  artwork: string | null
+  plays: number
+}
+
 export interface StatisticsMetrics extends Activity {
   tracks: number
   artists: number
@@ -47,6 +54,7 @@ export interface StatisticsReport {
   metrics: StatisticsMetrics
   previous: StatisticsMetrics | null
   days: DayActivity[]
+  dayTracks: DayTrack[]
   hours: Activity[]
   tracks: TrackRanking[]
   artists: NamedRanking[]

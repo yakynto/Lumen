@@ -1,4 +1,4 @@
-import { app, dialog } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import assert from 'node:assert/strict'
 import { readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -63,7 +63,7 @@ app.once('browser-window-created', (_event, win) => {
           await writeFile(process.env.LUMEN_TEST_SCREENSHOT.replace(/\.png$/, '-standard.png'), (await contents.capturePage()).toPNG())
         }
         const categories = await read("Array.from(document.querySelectorAll('.settings-index button'), button => button.dataset.category)")
-        assert.deepEqual(categories, ['general', 'appearance', 'motion', 'playback', 'fullscreen', 'wave', 'local',
+        assert.deepEqual(categories, ['general', 'appearance', 'motion', 'playback', 'fullscreen', 'overlay', 'wave', 'local',
           'providers', 'shortcuts', 'statistics', 'zapret', 'data'])
         for (const id of categories) {
           await click('[data-category="' + id + '"]')
@@ -131,6 +131,27 @@ app.once('browser-window-created', (_event, win) => {
             { kind: 'createPlaylist', name: 'Проверка карточек' }]) await window.lumen.updateLibrary(action)
           window.dispatchEvent(new Event('focus'))
         })()`)
+        for (const [index, selectedTheme] of [[1, theme], [2, legacy], [1, theme]]) {
+          await click('.nav-item[aria-label="Настройки"]')
+          await click('[data-category="appearance"]')
+          await click(`.custom-theme-card:nth-child(${index}) .custom-theme-select`)
+          await wait(`document.documentElement.dataset.theme === '${selectedTheme.id}' &&
+            !document.documentElement.hasAttribute('data-theme-changing')`)
+          await click('.nav-item[aria-label="Локальная музыка"]')
+          await wait("!!document.querySelector('.track-menu-anchor > button')")
+          await click('.track-menu-anchor > button')
+          await click('.track-menu-add-playlist')
+          await wait("!!document.querySelector('.add-to-playlists-dialog:modal')")
+          assert.deepEqual(await read(`(() => {
+            const style = getComputedStyle(document.querySelector('.add-to-playlists-dialog:modal'))
+            const ctx = new OffscreenCanvas(1, 1).getContext('2d')
+            ctx.fillStyle = style.backgroundColor
+            ctx.fillRect(0, 0, 1, 1)
+            return [style.getPropertyValue('--accent').trim(), ctx.getImageData(0, 0, 1, 1).data[3]]
+          })()`), [selectedTheme.palette.accent, Math.round(255 * (100 - selectedTheme.photo.panels) / 100)])
+          await click('.add-to-playlists-dialog button[aria-label="Закрыть"]')
+          await wait("!document.querySelector('.add-to-playlists-dialog')")
+        }
         const cards = '.home-playlists .playlist-card-item, .home-page .track-card'
         const backgrounds = () => read(`Array.from(document.querySelectorAll(${JSON.stringify(cards)}),
           card => getComputedStyle(card).backgroundColor)`)
@@ -381,8 +402,18 @@ app.once('browser-window-created', (_event, win) => {
       const themes = await readThemes()
       theme = themes[1]
       assert.equal(theme.imageHash, themes[0].imageHash)
-      await click('.custom-theme-card:nth-child(2) .custom-theme-select')
+      await click('.brand-theme')
       await wait(`document.documentElement.dataset.theme === '${theme.id}'`)
+      await read('window.lumen.overlay.preview()')
+      const overlay = BrowserWindow.getAllWindows().find(window => window.getTitle() === 'Lumen Overlay')
+      const readOverlay = expression => overlay.webContents.executeJavaScript(expression, true)
+      const overlayAccent = () => readOverlay(`getComputedStyle(document.querySelector('.overlay-player') ?? document.body)
+        .getPropertyValue('--overlay-accent').trim()`)
+      for (let attempt = 0; attempt < 50 && await overlayAccent() !== theme.palette.accent; attempt++) await delay(50)
+      assert.equal(await overlayAccent(), theme.palette.accent)
+      assert.equal(await readOverlay('document.documentElement.dataset.theme'), theme.id)
+      await readOverlay('window.lumenOverlay.command({ kind: "hide" })')
+      console.log('PASS · Overlay reflects the saved custom palette')
       await click('.player-bar .speed-trigger')
       await wait("!!document.querySelector('.speed-popover:popover-open')")
       assert.deepEqual(await read(`(() => {
@@ -412,13 +443,20 @@ app.once('browser-window-created', (_event, win) => {
       assert.deepEqual(exported.palette, theme.palette)
       assert.ok(Buffer.from(exported.image, 'base64').length > 100)
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [archive] })
-      const imported = await read('window.lumen.importCustomTheme()')
-      const restored = imported.themes.at(-1)
+      await button('Импорт темы')
+      await wait("document.querySelectorAll('.custom-theme-card').length === 3")
+      const restored = (await readThemes()).at(-1)
       assert.deepEqual(restored.palette, theme.palette)
       assert.deepEqual(restored.photo, theme.photo)
       assert.deepEqual(restored.colors, theme.colors)
-      await read(`window.lumen.deleteCustomTheme(${JSON.stringify(restored.id)})`)
-      await read(`window.lumen.updateSettings({theme:${JSON.stringify(theme.id)}})`)
+      await click('.custom-theme-card:nth-child(2) .custom-theme-select')
+      await click('.brand-theme')
+      await wait(`document.documentElement.dataset.theme === '${restored.id}'`)
+      await read("window.confirm = () => true; true")
+      await click('.custom-theme-card:nth-child(3) .custom-theme-actions [aria-label^="Удалить"]')
+      await wait("document.querySelectorAll('.custom-theme-card').length === 2")
+      await click('.custom-theme-card:nth-child(2) .custom-theme-select')
+      await wait(`document.documentElement.dataset.theme === '${theme.id}'`)
       const invalid = join(profile, 'invalid.lumentheme')
       await writeFile(invalid, JSON.stringify({ ...exported, palette: { ...exported.palette, bg: 'url(https://example.test/)' } }))
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [invalid] })
@@ -430,6 +468,9 @@ app.once('browser-window-created', (_event, win) => {
       await read("window.confirm = () => true; true")
       await click('.custom-theme-card:first-child .custom-theme-actions [aria-label^="Удалить"]')
       await wait("document.querySelectorAll('.custom-theme-card').length === 1")
+      await click('input[name=lumen-theme][value=light]')
+      await click('.brand-theme')
+      await wait(`document.documentElement.dataset.theme === '${theme.id}'`)
       assert.deepEqual((await readdir(join(profile, 'theme-images'))).sort(), files.sort())
       await click('[data-category="fullscreen"]')
       await click('input[name="fullscreen-style"][value="ambient-glow"]')

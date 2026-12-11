@@ -1,24 +1,24 @@
-import { useId, useRef } from 'react'
+import { useId } from 'react'
 import { t } from '../renderer/language'
 import { usePreferences } from '../store/preferences'
 import { ThemeRegistry } from '../themes/ThemeRegistry'
+import type { CustomTheme } from '../types/customTheme'
+
+function nextTheme(current: string, customThemes: readonly CustomTheme[]) {
+  const themes = [...ThemeRegistry.list, ...customThemes]
+  return themes[(themes.findIndex(theme => theme.id === current) + 1) % themes.length]!
+}
 
 export function ThemeSwitchButton() {
-  const { theme, save } = usePreferences()
+  const theme = usePreferences(state => state.theme)
+  const customThemes = usePreferences(state => state.customThemes)
   const gradientId = useId()
-  const pending = useRef<{ id: string } | undefined>(undefined)
-  const themes = ThemeRegistry.list
-  const nextTheme = themes[(themes.findIndex(entry => entry.id === theme) + 1) % themes.length] ?? ThemeRegistry.get(theme)
-  const switchThemeLabel = t('Переключить тему на {theme}', { theme: nextTheme.name })
+  const switchThemeLabel = t('Переключить тему на {theme}', { theme: nextTheme(theme, customThemes).name })
   return <button type="button" className="brand-theme" title={switchThemeLabel} aria-label={switchThemeLabel}
     onClick={() => {
-      const current = pending.current?.id ?? theme
-      const next = themes[(themes.findIndex(entry => entry.id === current) + 1) % themes.length] ?? ThemeRegistry.get(current)
-      const request = { id: next.id }
-      pending.current = request
-      void save({ theme: next.id })
+      const current = usePreferences.getState()
+      void current.save({ theme: nextTheme(current.theme, current.customThemes).id })
         .catch(error => console.error('Theme preference:', error))
-        .finally(() => { if (pending.current === request) pending.current = undefined })
     }}>
     <svg className="mark" aria-hidden="true" viewBox="0 0 128 108" fill="none">
       <defs>

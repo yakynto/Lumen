@@ -34,8 +34,12 @@ function hsl(hue: number, saturation: number, light: number) {
 }
 
 export function luminance(color: string) {
-  return [1, 3, 5].reduce((sum, i, channel) => {
-    const value = parseInt(color.slice(i, i + 2), 16) / 255
+  return rgbLuminance([1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)))
+}
+
+export function rgbLuminance(rgb: readonly number[]) {
+  return rgb.slice(0, 3).reduce((sum, component, channel) => {
+    const value = component / 255
     return sum + [.2126, .7152, .0722][channel]! * (value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
   }, 0)
 }

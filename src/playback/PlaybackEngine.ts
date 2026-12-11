@@ -15,6 +15,7 @@ export interface PlayerState<T> {
   phase: Phase
   position: number
   duration: number
+  progressRevision: number
   volume: number
   playbackRate: PlaybackRate
   muted: boolean
@@ -29,7 +30,7 @@ export function currentTrack<T>(state: PlayerState<T>): T | undefined {
 
 export class PlaybackEngine<T extends Track = Track> {
   readonly store = createStore<PlayerState<T>>(() => ({
-    queue: [], active: null, position: 0, duration: 0, phase: 'Idle',
+    queue: [], active: null, position: 0, duration: 0, phase: 'Idle', progressRevision: 0,
     volume: .7, playbackRate: defaultPlaybackRate, muted: false, repeat: 'off', shuffle: false, error: '', mode: 'manual',
   }))
   private readonly factories = new Map<string, { create: (emit: (event: PlaybackEvent) => void) => PlaybackAdapter; speed: boolean }>()
@@ -117,8 +118,8 @@ export class PlaybackEngine<T extends Track = Track> {
       if (Number.isFinite(event.position) && Number.isFinite(event.duration)) {
         const position = Math.max(0, event.position), duration = Math.max(0, event.duration)
         if (event.discontinuity) this.listening?.anchor()
-      else if (event.sample !== false && state.phase === 'Playing' && !this.seeking) this.listening?.progress(position, duration, state.playbackRate)
-        this.set({ position, duration })
+        else if (event.sample !== false && state.phase === 'Playing' && !this.seeking) this.listening?.progress(position, duration, state.playbackRate)
+        this.set({ position, duration, progressRevision: state.progressRevision + Number(!!event.discontinuity) })
       }
     } else if (event.type === 'error') this.fail(epoch, new Error(event.message))
     else if (event.type === 'externalPlay') this.phase('Playing')
@@ -151,6 +152,7 @@ export class PlaybackEngine<T extends Track = Track> {
     const stopped = this.release()
     const epoch = this.epoch
     this.set({ active: id, phase: 'Loading', position, duration: entry.track.durationMs ?? 0, error: '', playbackRate: defaultPlaybackRate,
+      progressRevision: state.progressRevision + 1,
       ...(state.mode === 'wave' && index > 2 ? { queue: state.queue.slice(index - 2) } : {}) })
     try {
       await stopped
@@ -229,7 +231,7 @@ export class PlaybackEngine<T extends Track = Track> {
     const position = Math.max(0, Math.min(ms, s.duration))
     const request = this.seeking = {}
     this.listening?.anchor()
-    this.set({ position })
+    this.set({ position, progressRevision: s.progressRevision + 1 })
     try { await this.control(adapter => adapter.seek?.(position)) }
     finally { if (this.seeking === request) this.seeking = undefined }
   }

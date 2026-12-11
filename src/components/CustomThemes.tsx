@@ -330,7 +330,10 @@ export function CustomThemes({ tr }: { tr: Translate }) {
           const { tokens } = ThemeRegistry.get(theme.id)
           return <div key={theme.id} className="theme-card custom-theme-card">
             <button type="button" className="custom-theme-select" aria-pressed={selected === theme.id} disabled={busy}
-              onClick={() => { void change(() => save({ theme: theme.id })) }}>
+              onClick={() => {
+                setError('')
+                void save({ theme: theme.id }).catch(() => setError(tr('Не удалось выполнить действие с темой.', 'Could not update the theme.')))
+              }}>
               <img src={themeImageUrl(theme.imageHash, true)} alt="" loading="lazy" />
               <span className="theme-card-name">{theme.name}{selected === theme.id && <Check size={14} aria-hidden="true" />}</span>
               <span className="theme-swatches" aria-hidden="true">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { artworkSampleMode, dominantArtworkColor, featureArtwork, neutralArtworkColor } from '../src/renderer/artworkColor'
+import { artworkPalette, artworkSampleMode, dominantArtworkColor, featureArtwork, neutralArtworkColor } from '../src/renderer/artworkColor'
 
 describe('artwork color sampling', () => {
   it('chooses the dominant hue while ignoring blank or transparent regions', () => {
@@ -13,6 +13,12 @@ describe('artwork color sampling', () => {
   it('uses the neutral tint for grayscale art or a failed sample', () => {
     expect(dominantArtworkColor(Uint8ClampedArray.from([228, 228, 228, 255, 32, 32, 32, 255]))).toBe(neutralArtworkColor)
     expect(dominantArtworkColor(new Uint8ClampedArray())).toBe(neutralArtworkColor)
+  })
+
+  it('distinguishes monochrome artwork from color and missing artwork', () => {
+    expect(artworkPalette(Uint8ClampedArray.from([228, 228, 228, 255, 32, 32, 32, 255])).monochrome).toBe(true)
+    expect(artworkPalette(Uint8ClampedArray.from([12, 0, 28, 255])).monochrome).toBe(false)
+    expect(artworkPalette(Uint8ClampedArray.from([228, 228, 228, 0])).monochrome).toBe(false)
   })
 
   it('limits pixel access to the artwork protocol or anonymous HTTPS on the CDN', () => {

@@ -57,7 +57,7 @@ export class TrackLibrary {
     return row && readTrack(row)
   }
 
-  retainCatalogTracks(tracks: readonly Track[], action?: LibraryAction): number | undefined {
+  retainCatalogTracks(tracks: readonly Track[], action?: LibraryAction, cover?: StoredArtwork): number | undefined {
     this.db.exec('SAVEPOINT retain_catalog')
     try {
       const insert = this.db.prepare(`INSERT OR IGNORE INTO tracks
@@ -67,7 +67,7 @@ export class TrackLibrary {
         insert.run(track.trackId, track.title, track.artist, track.album, track.durationMs, track.artwork,
           JSON.stringify({ ...track.metadata, catalogOnly: true }))
       }
-      const result = action ? this.apply(action) : undefined
+      const result = action ? this.apply(action, cover) : undefined
       this.db.exec('RELEASE retain_catalog')
       return result
     } catch (error) {
@@ -375,7 +375,7 @@ export class TrackLibrary {
     return this.db.prepare('SELECT history_enabled FROM library_settings WHERE id=1').get()?.history_enabled === 1
   }
 
-  apply(action: LibraryAction): number | undefined {
+  apply(action: LibraryAction, cover?: StoredArtwork): number | undefined {
     if (action.kind === 'createPlaylist') {
       return Number(this.db.prepare('INSERT INTO playlists (name) VALUES (?)').run(action.name).lastInsertRowid)
     }
@@ -399,7 +399,9 @@ export class TrackLibrary {
         this.transaction(() => {
           const ids = new Set(action.playlistIds)
           if (action.newPlaylistName !== undefined) {
-            ids.add(this.apply({ kind: 'createPlaylist', name: action.newPlaylistName })!)
+            const id = this.apply({ kind: 'createPlaylist', name: action.newPlaylistName })!
+            if (cover) this.setPlaylistCover(id, cover)
+            ids.add(id)
           }
           const exists = this.db.prepare('SELECT 1 FROM playlists WHERE id=?')
           const append = this.db.prepare(`INSERT INTO playlist_tracks (playlist_id, provider_id, track_id)

@@ -12,8 +12,8 @@ const exe = process.env.LUMEN_PACKAGED_EXE
 const profile = await mkdtemp(join(tmpdir(), 'lumen-packaged-smoke-'))
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 
-async function launch(expression, timeoutMs = 7000) {
-  const child = spawn(exe, ['--user-data-dir=' + profile, '--remote-debugging-port=0',
+async function launch(expression, timeoutMs = 7000, executable = exe) {
+  const child = spawn(executable, ['--user-data-dir=' + profile, '--remote-debugging-port=0',
     '--remote-debugging-address=127.0.0.1'], { windowsHide: true, stdio: 'inherit' })
   const closed = new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject) })
   closed.catch(() => {})
@@ -141,7 +141,59 @@ try {
       sections: document.querySelectorAll('.zap-nav button').length, motionEnabled, systemMotion }
   })()`, 16000)
   assert.deepEqual(zapret, { title: 'Zapret', overview: true, sections: 7, motionEnabled: false, systemMotion: false })
-  console.log('PASS · Packaged Lumen.exe, Motion, statistics worker, imports, recommendations, preferences across restart and Zapret overview through preload IPC')
+  const layout = await launch(`(async () => {
+    ${ready}
+    document.getElementById('enter-fullscreen').click()
+    for (let i = 0; i < 80 && !document.getElementById('edit-fullscreen-layout'); i++) await new Promise(resolve => setTimeout(resolve, 50))
+    const classic = () => ['.feature-cover', '.volume', '.volume input', '.speed-trigger'].map(selector =>
+      document.querySelector('.full-player .full-stage ' + selector).getBoundingClientRect().toJSON())
+    const before = classic()
+    document.getElementById('edit-fullscreen-layout').click()
+    for (let i = 0; i < 80 && !document.querySelector('.layout-canvas[data-editing]'); i++) await new Promise(resolve => setTimeout(resolve, 50))
+    return {
+      parts: document.querySelectorAll('.full-player [data-layout-part]').length,
+      exit: !!document.querySelector('.full-player #exit-fullscreen'),
+      importedLayouts: typeof window.lumen.importFullscreenLayout,
+      classicMatches: JSON.stringify(before) === JSON.stringify(classic()),
+      theme: document.documentElement.dataset.theme
+    }
+  })()`)
+  assert.deepEqual(layout, { parts: 20, exit: true, importedLayouts: 'function', classicMatches: true, theme: 'light' })
+  if (process.env.LUMEN_CLASSIC_REFERENCE_EXE) {
+    const snapshot = `(async () => {
+      ${ready}
+      const current = () => document.querySelector('.full-player:not(.full-player-closing)')
+      const settle = async () => {
+        for (let i = 0; i < 80 && !current()?.querySelector('.full-stage .volume input'); i++) {
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      }
+      const selectors = ['.full-header .brand-theme', '.full-header .brand-theme svg', '#exit-fullscreen', '.feature-cover',
+        '.full-track-title', '.progress input', '.transport > button:nth-child(1)', '.transport > button:nth-child(2)',
+        '.transport > button:nth-child(3)', '.transport > button:nth-child(4)', '.transport > button:nth-child(5)',
+        '.volume-tools', '.volume', '.volume button', '.volume input', '.speed-trigger', '.full-queue-toggle']
+      document.getElementById('enter-fullscreen').click()
+      const snapshots = []
+      for (const scale of [100, 125]) {
+        await window.lumen.updateSettings({ scale })
+        await settle()
+        snapshots.push(selectors.map(selector => {
+          const element = current().querySelector(selector)
+          const rect = element.getBoundingClientRect()
+          const style = getComputedStyle(element)
+          return [rect.x, rect.y, rect.width, rect.height, style.borderRadius, style.fontSize, style.gap]
+        }))
+      }
+      await window.lumen.updateSettings({ scale: 110 })
+      return snapshots
+    })()`
+    const baseline = await launch(snapshot, 15000, resolve(process.env.LUMEN_CLASSIC_REFERENCE_EXE))
+    const restored = await launch(snapshot, 15000)
+    assert.deepEqual(restored, baseline)
+    console.log('PASS · Classic geometry and styling match the packaged pre-editor reference at 100% and 125%')
+  }
+  console.log('PASS · Packaged Lumen.exe, Lumen Layout, Motion, statistics worker, imports, recommendations, preferences across restart and Zapret overview through preload IPC')
 } finally {
   await rm(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 })
 }

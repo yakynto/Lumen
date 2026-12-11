@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { clickCover } from './click-cover.mjs'
 import { resizeWindow } from './resize-window.mjs'
+import { checkMovingProgress } from './progress-electron.mjs'
 
 app.setPath('userData', process.env.LUMEN_TEST_PROFILE)
 const timeout = setTimeout(() => { console.error('Launch timed out'); app.exit(1) }, 25000)
@@ -73,6 +74,7 @@ app.once('browser-window-created', (_event, win) => {
       })()`), true)
       const capture = async name => {
         if (!process.env.LUMEN_TEST_SCREENSHOT) return
+        if (process.env.LUMEN_TEST_SCREENSHOT_STAGE && process.env.LUMEN_TEST_SCREENSHOT_STAGE !== name) return
         await read('document.fonts.ready.then(() => true)')
         await delay(name.startsWith('fullscreen') || name === 'local-1320' ? 680 : 225)
         const path = process.env.LUMEN_TEST_SCREENSHOT.replace(/\.png$/i, '') + '-' + name + '.png'
@@ -291,7 +293,35 @@ app.once('browser-window-created', (_event, win) => {
       await read("document.querySelector('.playlist-grid .playlist-card[title=\"Подборка 1\"]').scrollIntoView({ block: 'center' })")
       await read("document.querySelector('.playlist-grid .playlist-card[title=\"Подборка 1\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))")
       await wait("document.querySelector('.playlist-menu-popover:popover-open')?.textContent.includes('Добавить все треки в любимые')")
-      await read("document.querySelector('.playlist-menu-popover:popover-open').hidePopover()")
+      await read("document.querySelector('.playlist-menu-popover:popover-open')?.hidePopover()")
+      await click('.nav-item[aria-label="Локальная музыка"]')
+      await wait("document.querySelector('.track-menu-anchor > button')")
+      await click('.track-menu-anchor > button')
+      await click('.track-menu-add-playlist')
+      await wait("document.querySelector('.add-to-playlists-dialog:modal') && document.querySelectorAll('.playlist-destination').length === 19")
+      const zoom = win.webContents.getZoomFactor()
+      win.webContents.setZoomFactor(1.25)
+      try {
+        await wait(`(() => {
+          const modal = document.querySelector('.add-to-playlists-dialog:modal')
+          const list = modal.querySelector('.playlist-destinations')
+          const bounds = modal.getBoundingClientRect()
+          const search = modal.querySelector('.search-box').getBoundingClientRect()
+          return innerWidth < 600 && bounds.left > 0 && bounds.right < innerWidth && bounds.bottom < innerHeight &&
+            search.height < 55 && list.clientHeight >= 130 && list.scrollHeight > list.clientHeight && list.scrollWidth === list.clientWidth
+        })()`)
+        await read("document.querySelector('.playlist-destinations').scrollTop = 500")
+        await wait("document.querySelector('.playlist-destinations').scrollTop > 0")
+        await capture('playlist-picker-narrow')
+        await read(`(() => {
+          const modal = document.querySelector('.add-to-playlists-dialog')
+          const position = { bubbles: true, clientX: 1, clientY: 1 }
+          modal.dispatchEvent(new PointerEvent('pointerdown', position))
+          modal.dispatchEvent(new MouseEvent('click', position))
+        })()`)
+        await wait("!document.querySelector('.add-to-playlists-dialog')")
+      } finally { win.webContents.setZoomFactor(zoom) }
+      await click('.nav-item[aria-label="Плейлисты"]')
       await read(`(async () => {
         for (const id of ${JSON.stringify(playlistFixtures)}) await window.lumen.updateLibrary({ kind: 'deletePlaylist', id })
         window.dispatchEvent(new Event('focus'))
@@ -315,7 +345,7 @@ app.once('browser-window-created', (_event, win) => {
       await wait("document.querySelectorAll('.search-track-row:not(.search-track-skeleton)').length === 1")
       await capture('search-1320')
       await read("document.querySelector('.search-track-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))")
-      await wait("document.querySelector('.menu-playlists button')")
+      await wait("document.querySelector('.track-menu-add-playlist')")
       await wait("document.querySelector('.track-menu')?.contains(document.activeElement)")
       await read("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))")
       assert.equal(await read("document.activeElement.textContent.trim()"), 'Убрать из медиатеки')
@@ -324,8 +354,14 @@ app.once('browser-window-created', (_event, win) => {
         return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
       })()`), true)
       await capture('menu-1320')
-      await click('.menu-playlists button')
+      await click('.track-menu-add-playlist')
+      await wait("document.querySelector('.add-to-playlists-dialog:modal .playlist-destination-add')")
+      await click('.playlist-destination-add')
+      await wait("document.querySelector('.add-to-playlists-dialog:modal .playlist-destination-add:disabled')?.textContent === 'Добавлено'")
       assert.equal((await read('window.lumen.library()')).playlists[0].tracks.length, 1)
+      assert.equal(await read("document.querySelector('.playlist-destination-copy span').textContent"), '1 трек')
+      await read("document.querySelector('.add-to-playlists-dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))")
+      await wait("!document.querySelector('.add-to-playlists-dialog')")
       const setSearch = term => read(`(() => {
         const input = document.getElementById('global-search')
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input, ${JSON.stringify(term)})
@@ -429,17 +465,30 @@ app.once('browser-window-created', (_event, win) => {
       await fill('.add-to-playlists-dialog input[type="search"]', 'нет совпадений')
       await wait("!document.querySelector('.playlist-destinations')")
       await fill('.add-to-playlists-dialog input[type="search"]', 'дор')
-      await wait("document.querySelector('.playlist-destinations label')?.textContent.trim() === 'Дорога'")
-      await click('.playlist-destinations input')
-      await click('.add-to-playlists-dialog fieldset > label input')
+      await wait("document.querySelector('.playlist-destination strong')?.textContent === 'Дорога'")
+      await click('.playlist-destination-add')
+      await wait("document.querySelector('.playlist-destination-add:disabled')?.textContent === 'Добавлено'")
+      await click('.add-to-playlists-dialog [role=tab]:nth-child(2)')
       await fill('.add-to-playlists-dialog .select', 'Из любимых')
+      await read(`(() => {
+        const file = document.querySelector('.add-to-playlists-dialog input[type=file]')
+        const transfer = new DataTransfer()
+        transfer.items.add(new File([Uint8Array.from(atob(${JSON.stringify(nativeImage.createFromBitmap(
+          Buffer.from([35, 155, 240, 255]), { width: 1, height: 1 }).toPNG().toString('base64'))}), c => c.charCodeAt(0))],
+          'playlist.png', { type: 'image/png' }))
+        file.files = transfer.files
+        file.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
       await wait("document.querySelector('.add-to-playlists-dialog button[type=submit]:enabled')")
       assert.equal((await read('window.lumen.library()')).playlists.length, 1)
       await click('.add-to-playlists-dialog button[type=submit]')
-      await wait("!document.querySelector('.add-to-playlists-dialog') && document.querySelector('.app-notice').textContent.includes('Выбранные треки добавлены')")
+      await wait("document.querySelector('.add-to-playlists-dialog:modal button[aria-label=\"Добавлено в «Из любимых»\"]:disabled')")
+      await click('.add-to-playlists-dialog button[aria-label="Закрыть"]')
+      await wait("!document.querySelector('.add-to-playlists-dialog')")
       const batchLibrary = await read('window.lumen.library()')
       assert.equal(batchLibrary.tracks.filter(track => track.favorite).length, 2)
       assert.deepEqual(batchLibrary.playlists.map(playlist => playlist.tracks), [sortedKeys, recentKeys])
+      assert.equal(batchLibrary.playlists.find(playlist => playlist.name === 'Из любимых').customCover, true)
       const filter = 'input[aria-label="Поиск в любимых"]'
       const listTitles = ".track-identity strong"
       const cardTitles = ".favorites-grid .search-track-copy strong"
@@ -490,15 +539,17 @@ app.once('browser-window-created', (_event, win) => {
       await wait("document.querySelectorAll('.favorites-grid .is-checked').length === 2")
       await favoriteButton('Добавить в плейлист')
       await wait("document.querySelector('.add-to-playlists-dialog:modal')")
-      await click('.add-to-playlists-dialog fieldset > label input')
+      await click('.add-to-playlists-dialog [role=tab]:nth-child(2)')
       await fill('.add-to-playlists-dialog .select', 'Из сетки')
       await click('.add-to-playlists-dialog button[type=submit]')
+      await wait("document.querySelector('.add-to-playlists-dialog:modal button[aria-label=\"Добавлено в «Из сетки»\"]:disabled')")
+      await click('.add-to-playlists-dialog button[aria-label="Закрыть"]')
       await wait("!document.querySelector('.add-to-playlists-dialog')")
       const gridLibrary = await read('window.lumen.library()')
       const gridPlaylist = gridLibrary.playlists.find(playlist => playlist.name === 'Из сетки')
       assert.deepEqual(gridPlaylist.tracks, recentKeys)
       await read("document.querySelector('.favorites-grid .search-track-play').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }))")
-      await wait("document.querySelector('.track-menu .menu-playlists')")
+      await wait("document.querySelector('.track-menu-add-playlist')")
       await read("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))")
       await wait("!document.querySelector('.track-menu')")
       console.log('PASS · Favorites list and grid search, sorting, selection, context menu and bulk playlist addition')
@@ -774,8 +825,12 @@ app.once('browser-window-created', (_event, win) => {
             const area = rect('.full-stage')
             const content = rect('.full-content')
             const title = document.querySelector('.full-player .full-controls h1')
+            const titleBounds = title.getBoundingClientRect()
+            const heart = document.querySelector('.full-player .full-favorite')?.getBoundingClientRect()
             return content.top >= area.top - 1 && content.left >= 0 && content.right <= innerWidth &&
               Math.abs(content.left + content.width / 2 - innerWidth / 2) < 2 &&
+              Math.abs(titleBounds.left + titleBounds.width / 2 - innerWidth / 2) < 2 &&
+              (!heart || heart.left > titleBounds.right && heart.right <= innerWidth) &&
               content.bottom <= area.bottom + 1 &&
               (rect('.full-controls .volume').bottom <= rect('.full-queue-toggle').top ||
                 rect('.full-controls .volume').right <= rect('.full-queue-toggle').left) &&
@@ -852,6 +907,9 @@ app.once('browser-window-created', (_event, win) => {
         await click('#full-queue button[title=Tone]')
         await wait("window.ambientColorTransition === '0.38s'")
         await wait("getComputedStyle(document.querySelector('.full-player .full-ambient-light')).getPropertyValue('--ambient-tint') === 'rgb(57, 43, 82)'")
+        const toneFavorite = (await read('window.lumen.library()')).tracks.find(track => track.title === 'Tone').favorite
+        await wait(`document.querySelector('.full-player .full-track-title')?.textContent === 'Tone' &&
+          document.querySelector('.full-favorite')?.getAttribute('aria-pressed') === '${toneFavorite}'`)
         await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
           features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
         })
@@ -946,10 +1004,45 @@ app.once('browser-window-created', (_event, win) => {
       await checkCoverActions('.home-split .track-card-item:has(.track-card[title="Codec wav"])')
       await read("document.querySelector('.home-split .track-card[title=\"Codec wav\"]').scrollIntoView({ block: 'nearest' })")
       assert.equal(await read("document.querySelector('.main-view').clientHeight === document.querySelector('.workspace').clientHeight"), true)
-      await clickCover(win.webContents, '.home-split .track-card[title="Codec wav"] .cover')
+      const currentCard = '.home-split .track-card[title="Codec wav"]'
+      const effect = 'document.querySelector(' + JSON.stringify(currentCard + ' .current-cover-effect') + ')'
+      const animations = `[...${effect}.querySelectorAll('i')].map(node => getComputedStyle(node).animationPlayState)`
+      await clickCover(win.webContents, currentCard + ' .cover')
       await wait("navigator.mediaSession.playbackState === 'playing'")
-      await clickCover(win.webContents, '.home-split .track-card[title="Codec wav"] .cover')
-      await wait("navigator.mediaSession.playbackState === 'paused'")
+      win.webContents.debugger.attach('1.3')
+      try {
+        await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+        })
+        await wait(`getComputedStyle(${effect}.querySelector('.current-cover-meter > i')).animationName === 'current-cover-bar'`)
+        await wait(animations + ".every(state => state === 'running')")
+        assert.equal(await read(effect + ".querySelectorAll('.current-cover-meter > i').length"), 4)
+        assert.equal(await read(effect + ".querySelectorAll(':scope > :not(.current-cover-meter, .current-cover-halo)').length"), 0)
+        assert.ok(await read(`(() => {
+          const halo = ${effect}.querySelector('.current-cover-halo')
+          const cover = halo.closest('.cover')
+          const ink = getComputedStyle(halo.firstElementChild)
+          return JSON.stringify(halo.getBoundingClientRect()) === JSON.stringify(cover.getBoundingClientRect()) &&
+            getComputedStyle(cover).isolation === 'isolate' && getComputedStyle(halo).zIndex === '-1' &&
+            getComputedStyle(halo).clipPath === 'none' && ink.backgroundImage === 'none' &&
+            ink.boxShadow.includes('15px') && ink.boxShadow.includes('30px')
+        })()`))
+        const barPeriods = await read(`[...${effect}.querySelectorAll('.current-cover-meter > i')]
+          .map(bar => getComputedStyle(bar).animationDuration)`)
+        assert.equal(new Set(barPeriods).size, 4)
+        await read(effect + ".closest('.track-card-item').style.translate = '200vw'")
+        await wait(animations + ".every(state => state === 'paused')")
+        await read(effect + ".closest('.track-card-item').style.translate = ''")
+        await wait(animations + ".every(state => state === 'running')")
+        await capture('current-cover')
+        await click(currentCard)
+        await wait("navigator.mediaSession.playbackState === 'paused'")
+        await wait(animations + ".every(state => state === 'paused')")
+      } finally {
+        await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
+        win.webContents.debugger.detach()
+      }
+      console.log('PASS · Current cover equalizer uses four independent periods and pauses beyond the viewport and during playback pause')
       await click('.nav-item[aria-label="Статистика"]')
       await wait("document.querySelector('[aria-label=\"Убрать запись · Codec wav\"]')")
       await click('[aria-label="Убрать запись · Codec wav"]')
@@ -1020,6 +1113,7 @@ app.once('browser-window-created', (_event, win) => {
       await wait("document.hasFocus() && document.activeElement?.getAttribute('aria-label') === 'Любимые треки'")
       await pressSpace(5)
       await wait("navigator.mediaSession.playbackState === 'playing'")
+      await checkMovingProgress(read, '.player-bar .progress input')
       assert.equal(await read('window.spaceNavClicks'), 0)
       assert.equal(await read("document.querySelector('h1').textContent"), 'Любимые треки')
 
@@ -1049,6 +1143,7 @@ app.once('browser-window-created', (_event, win) => {
       await pressSpace()
       await wait(`navigator.mediaSession.playbackState === 'playing' &&
         Number(document.querySelector('.full-player .progress input').value) > ${beforeFullscreenResume + 70}`)
+      await checkMovingProgress(read, '.full-player .progress input')
       await pressSpace()
       await wait("navigator.mediaSession.playbackState === 'paused' && document.querySelector('audio')?.paused")
       await click('#exit-fullscreen')
@@ -1134,8 +1229,9 @@ app.once('browser-window-created', (_event, win) => {
             await wait(paletteMatches('.track-row.is-checked', 'backgroundColor', 'selected'))
             await wait(paletteMatches('.track-select-check', 'accentColor', 'accent'))
             await favoriteButton('Добавить в плейлист')
-            await wait(paletteMatches('.add-to-playlists-dialog:modal', 'backgroundColor', 'dialog'))
-            await favoriteButton('Отмена', '.add-to-playlists-dialog')
+            await wait(paletteMatches('.add-to-playlists-dialog:modal', 'color', 'text'))
+            await click('.add-to-playlists-dialog button[aria-label="Закрыть"]')
+            await wait("!document.querySelector('.add-to-playlists-dialog')")
             await key('Escape')
             await wait("!document.querySelector('.track-select-check')")
           }
@@ -1327,7 +1423,15 @@ app.once('browser-window-created', (_event, win) => {
       assert.ok((await stat(join(codecDir, 'Codec mp3.mp3'))).isFile())
       await click('button[aria-label="Воспроизвести · Codec wav"]')
       await wait("navigator.mediaSession.metadata?.title === 'Codec wav' && navigator.mediaSession.playbackState === 'playing'")
-      await wait("Number(document.querySelector('.player-bar .progress input').value) >= 300")
+      await read(`new Promise(resolve => {
+        const audio = document.querySelector('audio')
+        function sampled() {
+          if (audio.currentTime < .3) return
+          audio.removeEventListener('timeupdate', sampled)
+          resolve()
+        }
+        audio.addEventListener('timeupdate', sampled)
+      })`)
       assert.deepEqual(errors, [])
       console.log('PASS · Electron UI, local codecs, library, mixed settings, localization, backups, tray, discovery and startup restore')
       clearTimeout(timeout)

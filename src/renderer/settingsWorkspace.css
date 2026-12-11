@@ -23,7 +23,7 @@
 .settings-workspace .settings-index > button {
   justify-content: flex-start; text-align: left; min-height: 34px; padding: 5px 8px;
   gap: 8px; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px;
-  transition: background-color var(--motion-control) var(--motion-easing), color var(--motion-control) var(--motion-easing);
+  transition: var(--motion-background-color-transition), var(--motion-color-transition);
 }
 .settings-index svg { flex: none; }
 .settings-index span { overflow-wrap: anywhere; }
@@ -56,7 +56,7 @@
 .settings-workspace :is(.settings-row,.zap-page) input[type='checkbox'] {
   appearance: none; position: relative; width: 34px; height: 19px; flex: none; vertical-align: middle;
   border: 1px solid var(--edge); border-radius: 20px; background: var(--input); cursor: pointer;
-  transition: background-color var(--motion-control) var(--motion-easing), border-color var(--motion-control) var(--motion-easing);
+  transition: var(--motion-background-color-transition), var(--motion-border-color-transition);
 }
 .settings-workspace :is(.settings-row,.zap-page) input[type='checkbox']::before {
   content: ''; position: absolute; width: 11px; height: 11px; top: 3px; left: 3px;

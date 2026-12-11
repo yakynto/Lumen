@@ -18,6 +18,21 @@ const checkpoint = (id: string, track: Track, time: number, ms: number, duration
   ({ id, seq: 1, track, duration, spans: [{ end: time, ms }], end: null })
 
 describe('Listening statistics', () => {
+  it('ranks the most played track separately for each day', () => {
+    using db = openDatabase(':memory:')
+    const library = new TrackLibrary(db)
+    library.save(local)
+    library.save(cloud)
+    const journal = new StatisticsJournal(db, library)
+    journal.record(checkpoint('local-first', local, at(4, 9), 12_000), at(4, 9))
+    journal.record(checkpoint('local-second', local, at(4, 10), 12_000), at(4, 10))
+    journal.record(checkpoint('cloud-longer', cloud, at(4, 11), 55_000), at(4, 11))
+    journal.record(checkpoint('cloud-next-day', cloud, at(5, 9), 30_000), at(5, 9))
+    const report = statisticsReport(db, 'week', new Date(at(5)))
+    expect(report.dayTracks.map(({ day, providerId, plays }) => [day, providerId, plays]))
+      .toEqual([['2026-12-04', 'local', 2], ['2026-12-05', 'soundcloud', 1]])
+  })
+
   it('counts wall time across rate changes and preserves listening coverage for completion', async () => {
     let tick = 0
     const saved: ListeningCheckpoint[] = []
@@ -107,6 +122,7 @@ describe('Listening statistics', () => {
     const report = statisticsReport(db, 'week', new Date(at(5)))
     expect(report.metrics).toMatchObject({ plays: 2, ms: 53_000, tracks: 2, artists: 1, days: 2, streak: 2, longest: 2 })
     expect(report.days.map(({ ms, plays }) => [ms, plays])).toEqual([[11_000, 1], [42_000, 1]])
+    expect(report.dayTracks.map(({ providerId, plays }) => [providerId, plays])).toEqual([['local', 1], ['soundcloud', 1]])
     expect(report.hours[23]).toEqual({ ms: 11_000, plays: 1 })
     expect(report.outcomes).toEqual({ completed: 1, known: 3, skips: 2 })
     expect(report.genres.map(row => [row.name, row.ms])).toEqual([['Ambient', 23_000], ['Electronic', 23_000]])

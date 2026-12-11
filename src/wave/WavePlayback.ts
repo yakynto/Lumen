@@ -5,7 +5,7 @@ import type { LibraryTrack } from '../types/library'
 import type { TrackKey } from '../types/track'
 import { waveRecentLimit, waveRefillThreshold, type WavePlay, type WaveRequest, type WaveSeed } from '../types/wave'
 
-type WaveStatus = 'idle' | 'searching' | 'playing' | 'waiting'
+export type WaveStatus = 'idle' | 'searching' | 'playing' | 'waiting'
 type WaveAPI = Pick<DesktopAPI, 'startWave' | 'fillWave' | 'stopWave'>
 
 interface Session {

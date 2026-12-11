@@ -35,13 +35,19 @@ function AmbientGlow({ artwork, appearance }: BackdropProps) {
 
   useLayoutEffect(() => {
     const area = field.current!
-    const content = area.parentElement?.querySelector('.full-content')
-    const cover = content?.querySelector('.feature-cover')
-    if (!cover || !content) return
+    const root = area.parentElement
+    if (!root) return
+    const native = root.querySelector(':scope > .full-stage .feature-cover')
+    const placed = root.querySelector('[data-layout-part="cover"] .feature-cover')
+    const item = placed?.closest('.layout-item')
+    if (!native && !placed) return
     const align = () => {
       const bounds = area.getBoundingClientRect()
       if (!bounds.width || !bounds.height) return
-      const rect = cover.getBoundingClientRect()
+      const cover = native && !native.hasAttribute('data-layout-suppressed') ? native : placed
+      const rect = cover?.getBoundingClientRect()
+      area.toggleAttribute('data-layout-cover-hidden', !rect?.width)
+      if (!rect?.width) return
       // Normalize transformed preview pixels to the coordinate space of its fullscreen canvas.
       const ratioX = area.clientWidth / bounds.width
       const ratioY = area.clientHeight / bounds.height
@@ -51,10 +57,20 @@ function AmbientGlow({ artwork, appearance }: BackdropProps) {
     }
     const observer = new ResizeObserver(align)
     observer.observe(area)
-    observer.observe(content)
-    observer.observe(cover)
+    if (native) observer.observe(native)
+    if (placed) observer.observe(placed)
+    const movement = new MutationObserver(align)
+    if (native) movement.observe(native, { attributes: true, attributeFilter: ['data-layout-suppressed'] })
+    if (item) movement.observe(item, { attributes: true, attributeFilter: ['style', 'hidden'] })
+    item?.addEventListener('transitionend', align)
+    root.addEventListener('scroll', align, { capture: true, passive: true })
     align()
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      movement.disconnect()
+      item?.removeEventListener('transitionend', align)
+      root.removeEventListener('scroll', align, true)
+    }
   }, [])
 
   return <div className="full-ambient-field" ref={field} aria-hidden="true">

@@ -105,14 +105,17 @@ describe('library and migrations', () => {
     const second = library.apply({ kind: 'createPlaylist', name: 'Вторая' })!
     library.apply({ kind: 'playlistTrack', id: first, track: existing, value: true })
     const batch = { kind: 'addTracksToPlaylists' as const, playlistIds: [first, second], tracks: [soundCloud, local, soundCloud] }
+    const cover = { hash: 'b'.repeat(64), bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]), mime: 'image/png' }
     const before = library.snapshot()
     expect(() => library.apply({ ...batch, tracks: [...batch.tracks, { ...local, trackId: 'missing' }],
-      newPlaylistName: 'Незавершённая' })).toThrow()
+      newPlaylistName: 'Незавершённая' }, cover)).toThrow()
     expect(library.snapshot()).toEqual(before)
-    expect(library.apply({ ...batch, newPlaylistName: 'Новая' })).toBe(6)
+    expect(library.artwork(cover.hash)).toBeNull()
+    expect(library.apply({ ...batch, newPlaylistName: 'Новая' }, cover)).toBe(6)
     expect(library.apply(batch)).toBe(0)
     const { playlists, tracks } = library.snapshot()
     expect(playlists.map(playlist => playlist.tracks)).toEqual([[existing, soundCloud, local], [soundCloud, local], [soundCloud, local]])
+    expect(playlists[2]).toMatchObject({ customCover: true, artwork: 'lumen://app/artwork/' + cover.hash })
     expect(tracks.every(track => track.favorite)).toBe(true)
     const removal = parseLibraryAction({ kind: 'removeFavorites', tracks: [soundCloud, local, soundCloud] })
     expect(library.apply(removal)).toBe(2)
@@ -180,6 +183,10 @@ describe('desktop boundary', () => {
     for (const invalid of [{ tracks: [] }, { playlistIds: [] }, { playlistIds: [-1] }, { tracks: [null] }, { newPlaylistName: ' ' }]) {
       expect(() => parseLibraryAction({ ...batch, ...invalid })).toThrow()
     }
+    const newPlaylistCover = new ArrayBuffer(16)
+    expect(() => parseLibraryAction({ ...batch, newPlaylistCover })).toThrow()
+    expect(() => parseLibraryAction({ ...batch, newPlaylistName: 'Cover', newPlaylistCover: new ArrayBuffer(8) })).toThrow()
+    expect(parseLibraryAction({ ...batch, newPlaylistName: 'Cover', newPlaylistCover })).toMatchObject({ newPlaylistCover })
     expect(() => parseDropPaths(['../Tone.wav'])).toThrow()
     expect(() => parseDropPaths(['//?/pipe/test'])).toThrow()
   })

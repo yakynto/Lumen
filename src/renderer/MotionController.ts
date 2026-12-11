@@ -1,20 +1,25 @@
-import { defaultMotion, motionGroups, resolveMotion, type MotionGroup, type MotionSettings } from '../types/motion'
+import { defaultMotion, motionGroups, overlayMotionTiming, resolveMotion, type MotionGroup, type MotionSettings } from '../types/motion'
 import { WheelScroll } from './WheelScroll'
 
 const timings = {
-  control: 140, overlay: 175, page: 230, panel: 260, cover: 360, palette: 380,
-  fullscreen: 255, item: 195, skeleton: 1100, spin: 950,
+  control: 140, overlay: 175, page: 230, panel: 260, cover: 360, 'artwork-color': 380, theme: 250,
+  fullscreen: 255, item: 195, carousel: 400, skeleton: 1100, spin: 950,
+  equalizer: 1050,
   'wave-1': 12000, 'wave-2': 14000, 'wave-3': 17000, 'wave-4': 19000, 'wave-5': 16000,
 } as const
 type Timing = keyof typeof timings
 
 const reducedTimings: Partial<Record<Timing, number>> = {
-  control: 105, overlay: 125, page: 145, panel: 145, cover: 150, palette: 180, fullscreen: 155, item: 130,
+  control: 105, page: 145, panel: 145, cover: 150, 'artwork-color': 180, theme: 120, fullscreen: 155, item: 130,
 }
 const performanceTimings: Partial<Record<Timing, number>> = {
-  control: 100, overlay: 125, page: 145, panel: 200, fullscreen: 150, palette: 185, item: 140,
+  control: 100, page: 145, panel: 200, fullscreen: 150, 'artwork-color': 185, theme: 120, item: 140,
+  carousel: 350,
 }
-const ultraTimings: Partial<Record<Timing, number>> = { overlay: 190, page: 245, panel: 280, cover: 380, palette: 405, fullscreen: 275, item: 205 }
+const ultraTimings: Partial<Record<Timing, number>> = {
+  page: 245, panel: 280, cover: 380, 'artwork-color': 405, theme: 400, fullscreen: 275, item: 205,
+  carousel: 450,
+}
 const ease = 'cubic-bezier(.22, .58, .36, 1)'
 const ultraEase = 'cubic-bezier(.22, .64, .35, 1)'
 const panelEase = 'cubic-bezier(.35, 0, .65, 1)'
@@ -58,6 +63,11 @@ class MotionController {
     return this.allows('cards') && !this.profile.reduce
   }
 
+  carouselDuration() {
+    return this.allowsSmoothScroll() || (this.profile.performance && !this.profile.reduce && this.allows('controls'))
+      ? this.duration('carousel') : 0
+  }
+
   systemReducesMotion = () => this.media?.matches ?? false
 
   subscribeSystemMotion = (listener: () => void) => {
@@ -67,9 +77,14 @@ class MotionController {
   }
 
   duration(timing: Timing) {
+    if (timing === 'overlay') return overlayMotionTiming(this.profile)
     const overrides = this.profile.reduce ? reducedTimings :
       this.profile.performance ? performanceTimings : this.profile.ultra ? ultraTimings : undefined
     return Math.round((overrides?.[timing] ?? timings[timing]) * 100 / this.profile.speed)
+  }
+
+  themeTiming() {
+    return { duration: this.allows('themes') ? this.duration('theme') : 0, easing: this.profile.ultra ? ultraEase : ease }
   }
 
   closeDialog(dialog: HTMLDialogElement | null, dismiss: () => void) {
@@ -123,7 +138,7 @@ class MotionController {
     for (const name of Object.keys(timings) as Timing[]) {
       const duration = this.duration(name)
       root.style.setProperty('--motion-' + name, duration + 'ms')
-      if (name.startsWith('wave-') || name === 'skeleton' || name === 'spin') {
+      if (name.startsWith('wave-') || name === 'skeleton' || name === 'spin' || name === 'equalizer') {
         const curve = name === 'spin' ? 'linear' : 'cubic-bezier(.45, 0, .55, 1)'
         root.style.setProperty('--motion-' + name + '-curve', next.fps === 'auto' ? curve :
           `steps(${Math.max(1, Math.floor(duration * next.fps / 1000))}, end)`)

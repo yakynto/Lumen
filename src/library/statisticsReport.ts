@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import type { Activity, DayActivity, NamedRanking, StatisticsMetrics, StatisticsPeriod, StatisticsReport, TrackRanking } from '../types/statistics'
+import type { Activity, DayActivity, DayTrack, NamedRanking, StatisticsMetrics, StatisticsPeriod, StatisticsReport, TrackRanking } from '../types/statistics'
 import { dayKey, shiftDay, statisticsStart } from './statisticsCalendar'
 
 type Row = Record<string, SQLOutputValue>
@@ -18,6 +18,21 @@ function daily(db: DatabaseSync, from: string, until: string) {
     WHERE qualified_day>=? AND qualified_day<? GROUP BY qualified_day
   ) GROUP BY day ORDER BY day`).all(from, until, from, until)
     .map(row => ({ day: String(row.day), ...activity(row) }))
+}
+
+function dailyLeaders(db: DatabaseSync, from: string, until: string): DayTrack[] {
+  return db.prepare(`WITH appearances AS (
+    SELECT qualified_day day,provider_id,track_id,title,artwork,qualified_at,started_at,id,
+      count(*) OVER (PARTITION BY qualified_day,provider_id,track_id) plays,
+      row_number() OVER (PARTITION BY qualified_day,provider_id,track_id ORDER BY started_at DESC,id DESC) recency
+    FROM statistics_sessions WHERE qualified_day>=? AND qualified_day<?
+  ), leaders AS (
+    SELECT *,row_number() OVER (PARTITION BY day ORDER BY plays DESC,qualified_at DESC,provider_id,track_id) rank
+    FROM appearances WHERE recency=1
+  )
+  SELECT day,provider_id,track_id,title,artwork,plays FROM leaders WHERE rank=1 ORDER BY day`).all(from, until)
+    .map(row => ({ day: String(row.day), providerId: String(row.provider_id), trackId: String(row.track_id),
+      title: String(row.title), artwork: row.artwork as string | null, plays: Number(row.plays) }))
 }
 
 function selectPeriod(db: DatabaseSync, from: string, until: string) {
@@ -112,6 +127,7 @@ export function statisticsReport(db: DatabaseSync, period: StatisticsPeriod, now
       GROUP BY provider_id HAVING sum(plays)>0 ORDER BY plays DESC,name`).all().map(named)
     const totals = db.prepare('SELECT sum(completed) completed,sum(known) known,sum(skips) skips,sum(legacy) legacy FROM statistics_period').get()
     const report = { range: { from, through }, metrics: current, previous, days, hours, artists, genres, sources,
+      dayTracks: period === 'week' ? dailyLeaders(db, from, until) : [],
       tracks: trackRanking(db, false), skipped: trackRanking(db, true), legacy: Number(totals?.legacy ?? 0),
       outcomes: { completed: Number(totals?.completed ?? 0), known: Number(totals?.known ?? 0), skips: Number(totals?.skips ?? 0) } }
     db.exec('DROP TABLE temp.statistics_period; COMMIT')
