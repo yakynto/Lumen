@@ -41,10 +41,11 @@ describe('SoundCloud widget sessions', () => {
     frame.receive('PLAY_PROGRESS', 1250)
     expect(emit).toHaveBeenCalledWith({ type: 'time', position: 1250, duration: 60_000 })
     const pause = adapter.pause()
-    frame.receive('PAUSE')
+    frame.receive('PAUSE', 1350)
     frame.receive('pausedAck')
     await pause
     expect(emit).toHaveBeenCalledWith({ type: 'paused' })
+    expect(emit).toHaveBeenCalledWith({ type: 'time', position: 1350, duration: 60_000, sample: false })
     frame.receive('FINISH')
     expect(emit).toHaveBeenCalledWith({ type: 'ended' })
     const stop = adapter.dispose()

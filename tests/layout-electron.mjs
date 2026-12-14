@@ -264,6 +264,9 @@ app.once('browser-window-created', (_event, window) => {
       await click('#exit-fullscreen')
       await wait(`!${query('.full-player')}`)
       await click('.nav-item[aria-label="Настройки"]')
+      await read("window.lumen.updateSettings({ motion: { mode: 'standard' } })")
+      await click('[data-category="effects"]')
+      await click('[data-preset="Autumn Breeze"]')
       await click('[data-category="fullscreen"]')
       const scaleInput = '.settings-fullscreen input[aria-label="Масштаб всего плеера"]'
       const changeScale = async scale => {
@@ -285,16 +288,25 @@ app.once('browser-window-created', (_event, window) => {
           if (!cover || !title || !artist || !progress || Math.abs(cover.width - cover.height) > 1) return false
           if (!Object.values(items).every(rect => rect.left >= plane.left-1 && rect.right <= plane.right+1 &&
             rect.top >= plane.top-1 && rect.bottom <= plane.bottom+1)) return false
-          if (previous.right > play.left || play.right > next.left || play.left - previous.right > 20 || next.left - play.right > 20) return false
+          const gap = play.left - previous.right
+          if (gap < 0 || Math.abs(gap - (next.left - play.right)) > 1 || gap > play.width * .25) return false
+          const copy = document.querySelector('.full-player .layout-canvas .full-track-title')
+          if (getComputedStyle(copy).textOverflow !== 'ellipsis' || getComputedStyle(copy).whiteSpace !== 'nowrap') return false
+          if (!volume || !favorite || !items.speed || !queue || volume.right > items.speed.left || items.speed.right > queue.left) return false
           if ('${preset}' === 'Horizontal') return cover.right < title.left && title.right < favorite.left &&
-            title.bottom <= artist.top && artist.bottom < progress.top && progress.width < 560
+            title.bottom <= artist.top && artist.bottom < progress.top && Math.abs(progress.left - title.left) < 1 &&
+            Math.abs(progress.right - favorite.right) < 1 && progress.bottom < play.top && play.bottom < volume.top
           if ('${preset}' === 'Minimal') return Math.abs(center(cover) - center(play)) < 1 &&
-            cover.bottom < title.top && title.bottom < artist.top && artist.bottom < play.top && play.bottom < progress.top && !volume
-          return cover.bottom < play.top && title.right < play.left && volume.left > play.right && volume.right < queue.left &&
+            cover.bottom < title.top && title.bottom < artist.top && artist.bottom < progress.top && progress.bottom < play.top &&
+            play.bottom < favorite.top && favorite.right < volume.left && Math.abs(center(title) - center(progress)) < 1
+          const separateRows = title.bottom < play.top && volume.bottom < play.top && favorite.right < volume.left
+          const singleRow = favorite.right < items.shuffle.left && items.repeat.right < volume.left
+          return cover.bottom < title.top && cover.bottom < play.top && (singleRow || separateRows) && play.bottom < progress.top &&
             Math.abs(progress.left - plane.left - (plane.right - progress.right)) < 1 &&
             getComputedStyle(${query(canvas)}, '::before').backgroundImage.startsWith('linear-gradient')
         })()`
         await wait(verify)
+        await wait(`${query('.full-player .fx-scene')}?.width > 0`)
         await capture(preset + '-fullscreen')
         const windowed = once(window, 'leave-full-screen')
         window.setFullScreen(false)
@@ -353,6 +365,8 @@ app.once('browser-window-created', (_event, window) => {
       await click('#open-fullscreen-layout')
       await wait(query(openEditor))
       await setInput('.layout-toolbar select', 'Minimal')
+      await setInput('.layout-inspector select', 'volume')
+      await read("[...document.querySelectorAll('.layout-properties label')].find(label => label.textContent.trim() === 'Видимый элемент').querySelector('input').click()")
       await setInput('.layout-inspector select', 'logo')
       await read("[...document.querySelectorAll('.layout-properties label')].find(label => label.textContent.trim() === 'Видимый элемент').querySelector('input').click()")
       await setInput('.layout-inspector input[maxlength="64"]', 'Cinema test')
@@ -401,6 +415,8 @@ app.once('browser-window-created', (_event, window) => {
       }
       assert.equal(payload?.design.base, 'Minimal')
       assert.equal(payload.design.adaptive, true)
+      assert.equal(payload.design.presetVersion, 2)
+      assert.equal(payload.design.items.volume.hidden, true)
       assert.equal(payload.name, 'Cinema test')
       const bad = join(profile, 'bad.lumenlayout')
       await writeFile(bad, JSON.stringify({ ...payload, design: { ...payload.design, items: { title: { color: 'url(javascript:1)' } } } }))

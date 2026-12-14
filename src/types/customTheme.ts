@@ -1,10 +1,11 @@
+import { themeImageHash, parseVideo, type ThemeVideo } from './themeMedia'
 import type { ThemeTokens } from '../themes/ThemeDefinition'
 
 export const themeImageLimit = 20 * 1024 * 1024
 export const themePhotoLimit = 1920
 export const themeSampleSide = 64
 export const normalizedThemeImageLimit = 3 * 1024 * 1024
-export const themeImageHash = /^[a-f0-9]{64}$/
+export { themeImageHash }
 export const customThemeId = /^custom-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 export const themeColor = /^#[a-f0-9]{6}$/i
 
@@ -40,7 +41,7 @@ export const defaultInterfaceColors: InterfaceColors = {
   mode: 'automatic', values: {}, brightness: 100, saturation: 100, hue: 0,
 }
 
-export interface CustomThemeDraft { name: string; imageHash: string; accent: string | null; photo: ThemePhoto; colors?: InterfaceColors }
+export interface CustomThemeDraft { video?: ThemeVideo; solid?: boolean; name: string; imageHash: string; accent: string | null; photo: ThemePhoto; colors?: InterfaceColors }
 export interface CustomTheme extends CustomThemeDraft {
   id: string; dominant: string; lightness?: number; inverted?: PhotoColorSample; palette?: ThemeTokens
 }
@@ -78,8 +79,11 @@ export function parseThemeDraft(raw: unknown): CustomThemeDraft {
     if (!themePhotoFills.includes(value.photo.fill)) throw new Error('Invalid photo fill')
     photo.fill = value.photo.fill
   }
+  if (value.solid !== undefined && typeof value.solid !== 'boolean') throw new Error('Invalid background')
+  if (value.solid && value.video) throw new Error('Ambiguous background')
+  const media = value.video !== undefined ? { video: parseVideo(value.video) } : value.solid ? { solid: true } : {}
   const colors = value.colors
-  if (colors === undefined) return { name: value.name.trim(), imageHash: value.imageHash, accent: value.accent?.toLowerCase() ?? null, photo }
+  if (colors === undefined) return { ...media, name: value.name.trim(), imageHash: value.imageHash, accent: value.accent?.toLowerCase() ?? null, photo }
   if (!colors || (colors.mode !== 'automatic' && colors.mode !== 'manual') ||
       !colors.values || typeof colors.values !== 'object' || Array.isArray(colors.values)) throw new Error('Invalid interface colors')
   const values: InterfaceColors['values'] = {}
@@ -93,6 +97,6 @@ export function parseThemeDraft(raw: unknown): CustomThemeDraft {
     if (!Number.isInteger(colors[key]) || colors[key] < min || colors[key] > max) throw new Error('Invalid palette adjustment')
   }
   const { mode, brightness, saturation, hue } = colors
-  return { name: value.name.trim(), imageHash: value.imageHash, accent: null, photo, colors: { mode, values, brightness, saturation, hue } }
+  return { ...media, name: value.name.trim(), imageHash: value.imageHash, accent: null, photo, colors: { mode, values, brightness, saturation, hue } }
 }
 

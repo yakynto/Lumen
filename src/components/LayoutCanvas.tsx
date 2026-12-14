@@ -32,6 +32,7 @@ function LayoutPartView({ id, children }: { id: LayoutPart; children: ReactNode 
   const item = resolvedItem(design, id)
   const box = layoutBox(id, item, appearance, area)
   const selected = selection.includes(id)
+  if (id === 'lyrics' && item.hidden && !(editing && selected)) return null
   const ink = item.color === 'auto' ? undefined : item.color === 'theme' ? 'var(--accent)' : item.color
   const zoom = itemZoom(id, item, appearance)
   const style = {
@@ -39,6 +40,9 @@ function LayoutPartView({ id, children }: { id: LayoutPart; children: ReactNode 
     '--layout-opacity': item.opacity / 100, '--layout-ink': ink, '--layout-zoom': zoom,
     '--layout-font': item.fontSize === undefined ? undefined : item.fontSize * zoom + 'px',
     '--layout-weight': item.weight, '--layout-radius': item.radius === undefined ? undefined : item.radius * zoom + 'px',
+    '--layout-line-height': item.lineHeight, '--layout-alignment': item.alignment,
+    '--layout-line-origin': item.alignment === 'end' ? 'right' : item.alignment === 'center' ? 'center' : undefined,
+    '--layout-inactive': item.inactiveColor === 'auto' ? undefined : item.inactiveColor,
     '--layout-thickness': item.thickness === undefined ? undefined : item.thickness * zoom + 'px',
     '--layout-icon': item.iconSize === undefined ? undefined : item.iconSize * zoom + 'px',
     '--layout-volume-zoom': id === 'volume' && draft.classicReference ? reference?.volumeZoom : undefined,
@@ -99,7 +103,8 @@ export function LayoutCanvas({ design, appearance, children, canvas, editing = f
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
   }, [target, onArea])
   return <div ref={target} className="layout-canvas full-content" data-editing={editing || undefined}
-    data-adaptive-preset={design.adaptive ? design.base : undefined} data-classic-reference={design.classicReference} {...handlers}>
+    data-adaptive-preset={design.adaptive ? design.base : undefined} data-preset-version={design.presetVersion}
+    data-classic-reference={design.classicReference} {...handlers}>
     <CanvasContext.Provider value={{ design: resolved, draft: design, reference, appearance, area, editing, selection }}>{children}</CanvasContext.Provider>
     {editing && <><i className="layout-guide-x" aria-hidden="true" /><i className="layout-guide-y" aria-hidden="true" /></>}
   </div>

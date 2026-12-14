@@ -35,6 +35,12 @@ export function artistKey(track: Track) {
   return artists(trackCredit(track).credit)[0] ?? ''
 }
 
+export function compositionKey(track: Track) {
+  const title = track.metadata.originalTitle
+  const artist = typeof track.metadata.originalArtist === 'string' ? normalized(track.metadata.originalArtist) : artistKey(track)
+  return typeof title === 'string' ? JSON.stringify([artist, titleKey(title)]) : recordingKey(track)
+}
+
 export function matchesRecording(track: Track, title: string, artist: string): number {
   const { credit, parts } = trackCredit(track)
   const wanted = artists(artist)

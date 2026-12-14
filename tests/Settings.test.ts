@@ -27,6 +27,11 @@ describe('app preferences', () => {
   })
 
   it('validates an allowlist of settings and shortcut bindings', () => {
+    expect(defaults.lyrics.panelStyle).toBe('glass')
+    expect(settingsWith(defaults, { lyrics: { panelStyle: 'clean' } }).lyrics).toEqual({ ...defaults.lyrics, panelStyle: 'clean' })
+    expect(() => settingsWith(defaults, { lyrics: { panelStyle: 'invalid' } })).toThrow()
+    expect(defaults.localView).toBe('list')
+    expect(settingsWith(defaults, { localView: 'grid' })).toMatchObject({ localView: 'grid', favoritesView: 'list' })
     expect(defaults.autoplay).toBe(false)
     expect(settingsWith(defaults, { autoplay: true }).autoplay).toBe(false)
     expect(settingsWith(defaults, { language: 'en' }).favoritesView).toBe('list')
@@ -35,7 +40,7 @@ describe('app preferences', () => {
     expect(settingsWith(defaults, patch)).toMatchObject({ ...patch, accent: '#aa33ef', disabledProviders: ['local'] })
     for (const invalid of [{ token: 'secret' }, { scale: 50 }, { background: 'url(file:///secret)' }, { autoplay: 1 },
       { shortcuts: { search: 'Alt+F4' } }, { shortcuts: { search: 'Space' } }, { disabledProviders: ['../local'] },
-      { favoritesView: 'unknown' }, { favoritesSort: 'unknown' }]) {
+      { localView: 'unknown' }, { favoritesView: 'unknown' }, { favoritesSort: 'unknown' }]) {
       expect(() => settingsWith(defaults, invalid)).toThrow()
     }
     expect(shortcutOf({ code: 'KeyK', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false })).toBe('Ctrl+KeyK')

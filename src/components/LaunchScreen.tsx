@@ -1,3 +1,4 @@
+import { EffectsController, Scene } from './EffectsCanvas'
 import { t } from '../renderer/language'
 import { ThemeSwitchButton } from './ThemeSwitchButton'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
@@ -10,6 +11,8 @@ import { canPlay, playback, startWave, useCurrentTrack, wavePlayback } from '../
 import { useWavePreferences } from '../store/useWavePreferences'
 import { WaveSettings } from './WaveSettings'
 import { usePreferences } from '../store/preferences'
+import { displayTrack, useMetadata } from '../store/metadata'
+import { MetadataDialog } from './Metadata'
 import { useRecommendations } from '../store/useRecommendations'
 import { Recommendations } from './Recommendations'
 import { trackKey } from '../types/track'
@@ -66,6 +69,7 @@ export function LaunchScreen() {
   const [openStatisticsHistory, setOpenStatisticsHistory] = useState(false)
   const [playlistId, setPlaylistId] = useState<number>()
   const [selection, setSelected] = useState<LibraryTrack | null>(null)
+  useMetadata(state => selection?.searchOnly ? state.revision : 0)
   const selected = selection && trackKey(selection)
   const playingKey = playingTrack && trackKey(playingTrack)
   useEffect(() => { setSelected(null) }, [playingKey])
@@ -90,7 +94,7 @@ export function LaunchScreen() {
   const { tracks, playlists } = library
   const libraryReady = Boolean(status)
   const current = tracks.find(item => trackKey(item) === selected) ??
-    (selection?.searchOnly ? selection : playingTrack)
+    (selection?.searchOnly ? displayTrack(selection) : playingTrack)
   const playlist = playlists.find(item => item.id === playlistId)
   const onPlaylistPage = page === 'playlist' || page === 'playlists'
   function showPanel(value: boolean) {
@@ -283,6 +287,8 @@ export function LaunchScreen() {
       break
   }
   return <><div id="lumen-wallpaper" className="theme-wallpaper" aria-hidden="true"><span className="theme-wallpaper-image" /></div>
+  <EffectsController full={fullscreen} />
+  <Scene full={false} visible={!fullscreen} />
   <div ref={shell} className={'shell' + (collapsed ? ' collapsed' : '')} inert={fullscreen || undefined}
     style={shellBounds?.style}
     data-audio-drop={status && !busy && localEnabled && !fullscreen ? '' : undefined}
@@ -338,7 +344,7 @@ export function LaunchScreen() {
       <button type="button" className="drawer-shade" aria-label={t("Закрыть правую панель")}
         inert={!narrow || !panelOpen} onClick={() => showPanel(false)} />
       <div className="track-panel-slot" ref={rightPanel} inert={!panelOpen}>
-        <TrackPanel track={current} source={source} onFavorite={favorite} glow={ambientEnabled} queueOnly={narrow && queueDrawer} start={actions.play}
+        <TrackPanel open={panelOpen && !fullscreen} track={current} source={source} onFavorite={favorite} glow={ambientEnabled} queueOnly={narrow && queueDrawer} start={actions.play}
           relocate={actions.relocate} close={() => showPanel(false)} />
       </div>
       <div className="app-notice" role="status">
@@ -352,6 +358,7 @@ export function LaunchScreen() {
           <IconButton icon={X} label={t("Закрыть уведомление")} onClick={() => useLibrary.setState({ message: '' })} /></div>}
       </div>
     </div>
+    <MetadataDialog />
     <PlayerBar selected={current} start={actions.play} onFavorite={favorite} fullscreen={fullscreen}
       queueOpen={panelOpen && (!narrow || queueDrawer)} toggleQueue={() => {
       if (narrow) {

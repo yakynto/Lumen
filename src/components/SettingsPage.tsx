@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, AudioLines, ChartNoAxesColumn, Check, Cloud, Database, Download, FolderOpen, Keyboard, Layers, Monitor, Network,
-  Palette, Play, RotateCcw, Search, Settings, Upload } from 'lucide-react'
+  Palette, Sparkles, Play, RotateCcw, Search, Settings, Upload } from 'lucide-react'
 import { ZapretPage } from './zapret/ZapretPage'
 import { acceptPreferences, usePreferences } from '../store/preferences'
 import { useLibrary } from '../store/useLibrary'
@@ -22,14 +22,19 @@ import { SettingRange, SettingsSubsection } from './SettingsControls'
 import { WaveSettings } from './WaveSettings'
 import { MotionSettings } from './MotionSettings'
 import { OverlaySettings } from './OverlaySettings'
+import { MetadataSettings } from './Metadata'
+import { LyricsSettings } from './LyricsSettings'
 import '../renderer/settingsWorkspace.css'
+import { EffectsSettings } from './EffectsSettings'
 
 const categories = [
   ['general', 'Основные', 'General', Settings], ['appearance', 'Внешний вид', 'Appearance', Palette],
-  ['motion', 'Анимации', 'Animations', Activity],
+  ['motion', 'Анимации', 'Animations', Activity], ['effects', 'Lumen Effects', 'Lumen Effects', Sparkles],
   ['playback', 'Воспроизведение', 'Playback', Play], ['fullscreen', 'Полноэкранный плеер', 'Fullscreen player', Monitor],
   ['overlay', 'Оверлей', 'Overlay', Layers],
   ['wave', 'Lumen Wave', 'Lumen Wave', AudioLines], ['local', 'Локальная музыка', 'Local music', FolderOpen],
+  ['metadata', 'Lumen Metadata', 'Lumen Metadata', Database],
+  ['lyrics', 'Тексты песен', 'Lyrics', AudioLines],
   ['providers', 'Провайдеры', 'Providers', Cloud], ['shortcuts', 'Горячие клавиши', 'Shortcuts', Keyboard],
   ['statistics', 'Статистика', 'Statistics', ChartNoAxesColumn], ['zapret', 'Zapret', 'Zapret', Network],
   ['data', 'Данные и версия', 'Data and version', Database],
@@ -52,7 +57,7 @@ const searchTerms = [
 const normalize = (value: string) => value.toLocaleLowerCase().replaceAll('ё', 'е').trim()
 type Result = { category: Category; title: string; element?: HTMLElement; editor?: string; subsection?: string }
 const specialistResults = [
-  ['appearance', 'Фоновое изображение', 'Background image', 'фото обои загрузить PNG JPEG WebP'],
+  ['appearance', 'Фоновое изображение', 'Background image', 'фото обои загрузить PNG JPEG WebP видео анимация GIF MP4 MOV WebM'],
   ['appearance', 'Цветокоррекция', 'Color correction', 'яркость изображения насыщенность инверсия цветов brightness saturation invert'],
   ['appearance', 'Размер и расположение', 'Size and placement', 'масштаб изображения положение отражение режим заполнения fit scale flip'],
   ['appearance', 'Цвета интерфейса', 'Interface colors', 'редактор пользовательских тем палитра автоматический ручной accent HEX palette'],
@@ -310,6 +315,7 @@ export function SettingsPage({ openFullscreen, openLayout, track, removeTrack }:
       </SettingsSubsection>
     </Group>
     <Group id="motion" title={title('motion')}><MotionSettings /></Group>
+    <Group id="effects" title={title('effects')}>{category === 'effects' && <EffectsSettings />}</Group>
     <Group id="fullscreen" title={title('fullscreen')}>
       <LayoutLibrary openEditor={() => {
         const write = fullscreenWrite.current
@@ -425,6 +431,8 @@ export function SettingsPage({ openFullscreen, openLayout, track, removeTrack }:
       })}
     </Group>
     <Group id="overlay" title={title('overlay')}><OverlaySettings active={category === 'overlay'} /></Group>
+    <Group id="metadata" title={title('metadata')}>{category === 'metadata' && <MetadataSettings />}</Group>
+    <Group id="lyrics" title={title('lyrics')}>{category === 'lyrics' && <LyricsSettings />}</Group>
     <Group id="shortcuts" title={title('shortcuts')}>
       {toggle('hotkeys', tr('Горячие клавиши в окне', 'In-app shortcuts'))}
       {shortcutActions.map(action => <div className="settings-row" key={action}>

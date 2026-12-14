@@ -9,7 +9,7 @@ import type { RecommendationCache } from './RecommendationCache'
 import { day, type ChartSelection, type RegionalTrendingService } from './RegionalTrendingService'
 import { highSimilarity, minimumSimilarity, musicFeatures, TrackSimilarityService, type MusicFeatures } from './TrackSimilarityService'
 import type { AcousticFeatures } from './acousticFeatures'
-import { artistKey, matchesChartRecording, matchesRecording, recordingKey } from './recordings'
+import { artistKey, compositionKey, matchesChartRecording, matchesRecording, recordingKey } from './recordings'
 import { trackPopularity } from './trackPopularity'
 
 const resultLimit = 36
@@ -41,6 +41,7 @@ interface PreparedTaste {
 }
 
 interface Dependencies {
+  refine?(track: Track): Track
   tracks(): LibraryTrack[]
   providers(): string[]
   catalogs(): string[]
@@ -198,10 +199,13 @@ export class RecommendationService {
   private async select(items: Scored[], likes: Track[], source?: ChartSource) {
     const { ids, recordings } = this.exclusions(likes)
     const enabled = new Set(this.deps.providers())
-    const pending = items.filter(({ track }) => enabled.has(track.providerId)).map(item =>
-      ({ ...item, id: trackKey(item.track), recording: recordingKey(item.track), artist: artistKey(item.track) }))
+    const pending = items.filter(({ track }) => enabled.has(track.providerId)).map(item => {
+      const track = this.deps.refine?.(item.track) ?? item.track
+      return { ...item, id: trackKey(track), recording: recordingKey(track), artist: artistKey(track), composition: compositionKey(track) }
+    })
     const result: Track[] = []
     const recentArtists: string[] = []
+    const compositions: string[] = []
     const directions = new Map<number, number>()
     while (result.length < (source?.provider === 'appleMusic' ? chartLimit : resultLimit)) {
       let best = -1, finalScore = -Infinity, diversity = 0, repeats = 0
@@ -211,7 +215,8 @@ export class RecommendationService {
         if (artistRepeats >= artistLimit) continue
         const directionRepeats = directions.get(item.direction) ?? 0
         const variety = 0.75 / (1 + artistRepeats) + 0.25 / (1 + directionRepeats)
-        const score = (source ? 0.95 : 1) * item.score + 0.05 * variety
+        const score = (source ? 0.95 : 1) * item.score + 0.05 * variety -
+          (item.composition && compositions.slice(-4).includes(item.composition) ? 0.32 : 0)
         if (score <= finalScore) continue
         best = index
         finalScore = score
@@ -225,6 +230,7 @@ export class RecommendationService {
           !await this.deps.available(track)) continue
       ids.add(id)
       if (recording) recordings.add(recording)
+      compositions.push(item!.composition)
       recentArtists.push(artist)
       if (recentArtists.length >= artistWindow) recentArtists.shift()
       directions.set(direction, (directions.get(direction) ?? 0) + 1)
@@ -361,7 +367,8 @@ export class RecommendationService {
       candidates.set(key, { ...track, metadata: { ...candidates.get(key)?.metadata, ...track.metadata } })
     }
     const scored: Scored[] = []
-    for (const [key, track] of candidates) {
+    for (const [key, raw] of candidates) {
+      const track = this.deps.refine?.(raw) ?? raw
       if (ids.has(key) || recordings.has(recordingKey(track)) || !providerIds.has(track.providerId) || track.metadata.recommendationPlayable === false) continue
       const features = musicFeatures(track, acousticFeatures.get(key))
       const match = profile.match(features, track)
@@ -374,7 +381,7 @@ export class RecommendationService {
       const hidden = Math.max(0, ...negative.map(seed => this.similarity.compare(features, seed) - 0.72)) * 0.45
       const preferenceScore = Math.max(0, preference.score - replay - hidden)
       const { seed, ...evidence } = match.closest
-      scored.push({ track, direction: match.direction,
+      scored.push({ track: raw, direction: match.direction,
         score: 0.50 * match.score + 0.25 * preferenceScore + 0.20 * popularity.score,
         reasons: { similarity: match.score, closest: { seed: trackKey(seed), ...evidence },
           preference: { ...preference, score: preferenceScore, recent: replay, feedback: hidden }, popularity } })

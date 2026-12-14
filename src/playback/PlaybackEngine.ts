@@ -14,6 +14,7 @@ export interface PlayerState<T> {
   active: number | null
   phase: Phase
   position: number
+  mediaPosition: number | null
   duration: number
   progressRevision: number
   volume: number
@@ -28,9 +29,20 @@ export function currentTrack<T>(state: PlayerState<T>): T | undefined {
   return state.queue.find(entry => entry.id === state.active)?.track
 }
 
+const restartAfterMs = 3000
+export function queueNavigation<T>({ queue, active, mode, position }: PlayerState<T>) {
+  const index = queue.findIndex(entry => entry.id === active)
+  const cyclic = mode === 'manual'
+  return {
+    index, cyclic,
+    canPrevious: index >= 0 && (cyclic || index > 0 || position > restartAfterMs),
+    canNext: queue.length > 0 && (cyclic || index < queue.length - 1),
+  }
+}
+
 export class PlaybackEngine<T extends Track = Track> {
   readonly store = createStore<PlayerState<T>>(() => ({
-    queue: [], active: null, position: 0, duration: 0, phase: 'Idle', progressRevision: 0,
+    queue: [], active: null, position: 0, mediaPosition: null, duration: 0, phase: 'Idle', progressRevision: 0,
     volume: .7, playbackRate: defaultPlaybackRate, muted: false, repeat: 'off', shuffle: false, error: '', mode: 'manual',
   }))
   private readonly factories = new Map<string, { create: (emit: (event: PlaybackEvent) => void) => PlaybackAdapter; speed: boolean }>()
@@ -119,7 +131,7 @@ export class PlaybackEngine<T extends Track = Track> {
         const position = Math.max(0, event.position), duration = Math.max(0, event.duration)
         if (event.discontinuity) this.listening?.anchor()
         else if (event.sample !== false && state.phase === 'Playing' && !this.seeking) this.listening?.progress(position, duration, state.playbackRate)
-        this.set({ position, duration, progressRevision: state.progressRevision + Number(!!event.discontinuity) })
+        this.set({ position, mediaPosition: position, duration, progressRevision: state.progressRevision + Number(!!event.discontinuity) })
       }
     } else if (event.type === 'error') this.fail(epoch, new Error(event.message))
     else if (event.type === 'externalPlay') this.phase('Playing')
@@ -151,7 +163,7 @@ export class PlaybackEngine<T extends Track = Track> {
     else this.listening?.begin(entry.track, entry.track.durationMs ?? 0)
     const stopped = this.release()
     const epoch = this.epoch
-    this.set({ active: id, phase: 'Loading', position, duration: entry.track.durationMs ?? 0, error: '', playbackRate: defaultPlaybackRate,
+    this.set({ active: id, phase: 'Loading', position, mediaPosition: null, duration: entry.track.durationMs ?? 0, error: '', playbackRate: defaultPlaybackRate,
       progressRevision: state.progressRevision + 1,
       ...(state.mode === 'wave' && index > 2 ? { queue: state.queue.slice(index - 2) } : {}) })
     try {
@@ -216,11 +228,23 @@ export class PlaybackEngine<T extends Track = Track> {
 
   step = async (direction: number) => {
     const s = this.state()
-    const index = s.queue.findIndex(item => item.id === s.active)
-    if (direction < 0 && s.position > 3000) return this.seek(0)
-    let next = index + Math.sign(direction)
-    if (s.mode === 'manual' && s.repeat === 'all' && s.queue.length) next = (next + s.queue.length) % s.queue.length
-    const entry = s.queue[next]
+    const { index, cyclic, canNext, canPrevious } = queueNavigation(s)
+    if (!direction || (direction > 0 ? !canNext : !canPrevious)) return
+    if (direction < 0 && s.position > restartAfterMs) return this.seek(0)
+    let queue = s.queue
+    const next = index + Math.sign(direction)
+    if (cyclic && s.shuffle && next === queue.length && queue.length > 1) {
+      const last = trackKey(queue[index]!.track)
+      queue = this.shuffled(queue)
+      // Multiple occurrences can refer to the same recording.
+      const different = queue.findIndex(entry => trackKey(entry.track) !== last)
+      if (different > 0) queue.unshift(...queue.splice(different, 1))
+      if (queue.length > 2 && queue.every((entry, i) => entry === s.queue[i])) {
+        queue.push(...queue.splice(1, 1))
+      }
+      this.set({ queue })
+    }
+    const entry = queue[cyclic ? (next + queue.length) % queue.length : next]
     if (entry) await this.start(entry.id, 0, direction > 0 && s.mode === 'wave' && s.phase === 'Playing')
   }
 
@@ -328,13 +352,13 @@ export class PlaybackEngine<T extends Track = Track> {
     const { mode, phase } = this.state()
     if (mode !== 'wave' || (phase !== 'Error' && phase !== 'Ended')) return
     void this.release().catch(() => {})
-    this.set({ queue: [], active: null, phase: 'Idle', position: 0, duration: 0, error: '', playbackRate: defaultPlaybackRate })
+    this.set({ queue: [], active: null, phase: 'Idle', position: 0, mediaPosition: null, duration: 0, error: '', playbackRate: defaultPlaybackRate })
   }
   stop = () => {
     this.listening?.finish('switched')
     const stopped = this.release()
     const epoch = this.epoch
-    this.set({ active: null, phase: 'Idle', position: 0, duration: 0, error: '', mode: 'manual', playbackRate: defaultPlaybackRate })
+    this.set({ active: null, phase: 'Idle', position: 0, mediaPosition: null, duration: 0, error: '', mode: 'manual', playbackRate: defaultPlaybackRate })
     void stopped.catch(error => this.fail(epoch, error))
   }
   clear = () => { this.stop(); this.set({ queue: [] }) }

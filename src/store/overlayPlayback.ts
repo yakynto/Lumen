@@ -1,4 +1,4 @@
-import { currentTrack, isRunning, type PlayerState } from '../playback/PlaybackEngine'
+import { currentTrack, isRunning, queueNavigation, type PlayerState } from '../playback/PlaybackEngine'
 import { artworkSampleMode, neutralArtworkColor, sampleArtwork } from '../renderer/artworkColor'
 import type { LibraryTrack } from '../types/library'
 import { overlayArtworkOrigin, overlayQueueLimit, type OverlayArtwork, type OverlayClock, type OverlayDemand, type OverlayPlaybackCommand,
@@ -66,16 +66,14 @@ export function connectOverlayPlayback() {
     const { active, phase, volume, muted, shuffle, repeat, mode, queue } = state
     const { status, direction } = wavePlayback.store.getState()
     const { preservePitch, playbackRate } = usePreferences.getState()
+    const { canPrevious, canNext } = queueNavigation(state)
     const speed = !!track && playback.supportsSpeed(track.providerId)
-    const index = queue.findIndex(entry => entry.id === active)
-    const wraps = mode === 'manual' && repeat === 'all'
     return {
       active, phase, volume, muted, shuffle, repeat, rate: playbackRate, speed, pitch: preservePitch,
       favorite: track?.favorite ?? false, wave: mode === 'wave', waveStatus: status, waveDirection: direction.slice(0, 1024),
       disliked: !!track && waveReaction?.key === trackKey(track) && waveReaction.disliked,
       canToggle: isRunning(phase) || (track ? canPlay(track) : queue.length !== 0),
-      canPrevious: active !== null && (wraps || index > 0 || state.position > 3000),
-      canNext: queue.length > 0 && (wraps || index < queue.length - 1),
+      canPrevious, canNext,
     }
   }
 

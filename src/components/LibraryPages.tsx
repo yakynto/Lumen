@@ -7,7 +7,9 @@ import { canPlay, playback, useCurrentTrack, useIsPlaying } from '../store/usePl
 import { trackKey } from '../types/track'
 import type { LibraryAction, LibrarySnapshot, LibraryTrack, Playlist } from '../types/library'
 import { artistName, Cover, Empty, IconButton, SearchBox } from './ui'
-import { TrackList, TrackMenu, type TrackActions } from './TrackList'
+import { TrackViewSwitch } from './TrackViewSwitch'
+import { SearchTrackList } from './SearchTrackList'
+import { groupTracks, TrackList, TrackMenu, type TrackActions } from './TrackList'
 import { Recommendations } from './Recommendations'
 import { SoundCloudPlaylistDialog } from './SoundCloudPlaylistDialog'
 import { PlaylistMenu } from './PlaylistMenu'
@@ -183,6 +185,8 @@ export function LocalPage({ tracks, busy, ready, add, actions, selected, folderC
   actions: TrackActions; selected: string | null; folderControls?: ReactNode
 }) {
   const update = useLibrary(state => state.update)
+  const view = usePreferences(state => state.localView)
+  const [visible, setVisible] = useState(120)
   const [removing, setRemoving] = useState(false)
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('recent')
@@ -255,6 +259,7 @@ export function LocalPage({ tracks, busy, ready, add, actions, selected, folderC
       </select>
       <button ref={selectButton} type="button" className="button" aria-pressed={selection.active} disabled={!local.length && !selection.active}
         onClick={toggleSelection}><ListChecks size={15} />{t('Выбрать треки')}</button>
+      <TrackViewSwitch setting="localView" label={t('Вид локальной музыки')} />
     </div>
     {chosen.length > 0 && <div className="toolbar favorite-selection-bar">
       <span role="status">{t('Выбрано: {tracks}', { tracks: countLabel(chosen.length) })}</span>
@@ -267,8 +272,17 @@ export function LocalPage({ tracks, busy, ready, add, actions, selected, folderC
       <button type="button" className="button" disabled={chosen.length === local.length} onClick={selectAll}>{t('Выбрать все')}</button>
       <button type="button" className="button" onClick={clearSelection}>{t('Снять выделение')}</button>
     </div>}
-    <TrackList tracks={results} actions={actions} selected={selected} groupBy={group} selection={selection}
-      empty={local.length ? t("Треки не найдены") : t("В медиатеке пока нет аудиофайлов")} />
+    {view === 'grid' && results.length > 0 ? <div className="favorites-grid">
+      {[...groupTracks(results.slice(0, visible), group)].map(([name, rows]) => <div key={name} className="track-group">
+        {name && <h3 className="group-title">{name}</h3>}
+        <SearchTrackList tracks={rows} queue={results} actions={actions} selected={selected} selection={selection}
+          layout="covers" label={name || t('Локальная музыка')} loading={false} />
+      </div>)}
+      {results.length > visible && <button className="button show-more" onClick={() => setVisible(visible + 120)}>
+        {t("Показать ещё (")}{results.length - visible})
+      </button>}
+    </div> : <TrackList tracks={results} actions={actions} selected={selected} groupBy={group} selection={selection}
+      empty={local.length ? t("Треки не найдены") : t("В медиатеке пока нет аудиофайлов")} />}
   </>
 }
 

@@ -95,6 +95,27 @@
   animation: motion-in var(--motion-item) var(--motion-easing) backwards;
 }
 :root[data-motion-track] .motion-track-copy { animation: motion-in var(--motion-cover) var(--motion-easing) backwards; }
+:root[data-motion-track]:not([data-motion-hidden]) :is(.lyrics-popover:popover-open, .lyrics-full-panel) .lyrics-view {
+  animation: motion-in var(--motion-item) var(--motion-easing) backwards;
+}
+:root[data-motion-panels]:not([data-motion-hidden]) .lyrics-full-panel {
+  animation: motion-in var(--motion-panel) var(--motion-easing) backwards;
+}
+:root[data-motion-panels]:not([data-motion-hidden], [data-motion-reduced]) .lyrics-full-panel {
+  transition-property: background-color, border-color, box-shadow, backdrop-filter;
+  transition-duration: var(--motion-panel);
+  transition-timing-function: var(--motion-panel-easing);
+}
+:root[data-motion-panels]:not([data-motion-hidden], [data-motion-reduced]) .lyrics-full-panel::before {
+  transition: opacity var(--motion-panel) var(--motion-panel-easing);
+}
+:root[data-motion-track]:not([data-motion-hidden]) :is(.lyrics-line, [data-lyrics-word]) {
+  transition: var(--motion-color-transition), opacity var(--motion-control) var(--motion-easing);
+}
+:root[data-motion-track]:not([data-motion-hidden]) .lyrics-full-panel .lyrics-line {
+  transition: var(--motion-color-transition), opacity var(--motion-control) var(--motion-easing),
+    scale var(--motion-item) var(--motion-easing), text-shadow var(--motion-item) var(--motion-easing);
+}
 :is(.home-resume, .player-identity) .motion-track-copy { --motion-start-opacity: .42; }
 :root[data-motion-track] .cover-layer[data-ready='true'] { animation: artwork-in var(--motion-cover) var(--motion-easing) backwards; }
 :root:not([data-motion-track]) .cover-rear { display: none; }
@@ -154,12 +175,12 @@
 :root[data-motion-overlays] .track-menu[data-open] {
   transition: opacity var(--motion-overlay) var(--motion-easing);
 }
-:root[data-motion-overlays] :is(dialog, .track-menu[popover], .speed-popover) {
+:root[data-motion-overlays] :is(dialog, .track-menu[popover], .speed-popover, .lyrics-popover) {
   opacity: 0;
   transition: opacity var(--motion-overlay) var(--motion-easing),
     display var(--motion-overlay) allow-discrete, overlay var(--motion-overlay) allow-discrete;
 }
-:root[data-motion-overlays] :is(dialog[open], .track-menu:popover-open, .speed-popover:popover-open) { opacity: 1; }
+:root[data-motion-overlays] :is(dialog[open], .track-menu:popover-open, .speed-popover:popover-open, .lyrics-popover:popover-open) { opacity: 1; }
 :root[data-motion-overlays] dialog:not([open]) { pointer-events: none; }
 :root[data-motion-overlays] dialog:not([open])::backdrop { pointer-events: none; }
 :root[data-motion-overlays] dialog::backdrop {
@@ -170,7 +191,7 @@
 :root[data-motion-overlays] dialog[open]::backdrop { opacity: 1; }
 @starting-style {
   :root[data-motion-overlays] .track-menu[data-open='true'],
-  :root[data-motion-overlays] :is(dialog[open], .track-menu:popover-open, .speed-popover:popover-open),
+  :root[data-motion-overlays] :is(dialog[open], .track-menu:popover-open, .speed-popover:popover-open, .lyrics-popover:popover-open),
   :root[data-motion-overlays] dialog[open]::backdrop { opacity: 0; }
 }
 

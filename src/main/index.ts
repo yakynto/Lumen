@@ -32,10 +32,12 @@ import { channels, type ImportResult } from '../types/desktop'
 import { chartLinks } from '../types/recommendations'
 import { playlistCoverMaxBytes, type BatchImportResult, type LibraryAction } from '../types/library'
 import type { Track } from '../types/track'
+import { parsePreset } from '../types/effects'
 import { defaults, settingsWith, type AppSettings } from '../types/settings'
 import { ThemeManager } from '../themes/ThemeManager'
 import { ThemeRegistry } from '../themes/ThemeRegistry'
 import { themeColor } from '../types/customTheme'
+import { mediaLimit } from '../types/themeMedia'
 import { CustomThemes, themeArchiveLimit } from './CustomThemes'
 import { importAudio } from '../services/importAudio'
 import { localTrackKey, parseDropPaths, parseLibraryAction, parseTrackKey, positiveId } from './libraryRequests'
@@ -53,6 +55,21 @@ import { WaveService } from '../wave/WaveService'
 import { WaveFeedback } from '../wave/WaveFeedback'
 import { parseWaveRequest, parseWaveSeed, parseWaveSettings } from './waveRequests'
 import { waveDirection } from '../wave/WaveDirection'
+import { MetadataService, parseMetadataEdit } from '../metadata/MetadataService'
+import { ITunesMetadata, LrclibMetadata, meteredRequest, MusicBrainzMetadata, WikidataMetadata } from '../metadata/providers'
+import { LyricsService } from '../lyrics/LyricsService'
+import { LrclibProvider } from '../lyrics/LrclibProvider'
+import { LyricsProviderManager } from '../lyrics/LyricsProviderManager'
+import { OpenHymnalProvider } from '../lyrics/OpenHymnalProvider'
+import { WikisourceLyricsProvider } from '../lyrics/WikisourceLyricsProvider'
+import { MusicBrainzRecording } from '../lyrics/MusicBrainzRecording'
+import { localLyrics } from './LocalLyrics'
+import { lyricsTextLimit } from '../lyrics/LyricsFormats'
+import { lyricsFormats, lyricsOffsetLimitMs, type LyricsImportResult, type LyricsLookupOptions } from '../types/lyrics'
+import { readLyricsFile } from './lyricsFiles'
+import { LyricsRecognition } from './LyricsRecognition'
+import { recognitionAssets } from '../lyrics/recognitionAssets'
+import type { RecognitionAsset } from '../types/lyricsRecognition'
 
 app.setName('Lumen')
 protocol.registerSchemesAsPrivileged([{ scheme: 'lumen', privileges: {
@@ -143,6 +160,7 @@ async function start(): Promise<void> {
     const id = audioTrackId(request.url)
     if (id) return enabled('local') ? serveAudio(request, id, library) : new Response(null, { status: 404 })
     if (request.method !== 'GET') return new Response(null, { status: 405 })
+    if (request.url.startsWith('lumen://app/theme-video/')) return customThemes.media.serve(request)
     if (request.url.startsWith('lumen://app/theme-image/')) {
       const bytes = await customThemes.image(request.url)
       return bytes ? respond(bytes, 'image/jpeg') : new Response(null, { status: 404 })
@@ -185,6 +203,20 @@ async function start(): Promise<void> {
     track => track.providerId === 'local' ? library.localSource(track.trackId) : null,
     (source, identity) => audioDecoder.decode(source, identity), audioAnalysisMaxBytes)
   const request = (url: string, options: RequestInit) => session.defaultSession.fetch(url, options)
+  const catalogRequest = meteredRequest(request)
+  const metadata = new MetadataService(db, [new MusicBrainzMetadata(catalogRequest, app.getVersion()),
+    new LrclibMetadata(catalogRequest, app.getVersion()), new ITunesMetadata(catalogRequest, app.getVersion()),
+    new WikidataMetadata(catalogRequest, app.getVersion())], () => settings.metadata, label => {
+    if (!window.isDestroyed()) window.webContents.send(channels.metadataChanged, label)
+    if (settings.metadata.wave) {
+      wave.invalidate()
+      recommendations.profileChanged()
+    }
+  })
+  const lyrics = new LyricsService(db, new LyricsProviderManager(db, [new LrclibProvider(catalogRequest, app.getVersion(),
+    new MusicBrainzRecording(catalogRequest, app.getVersion())),
+    new OpenHymnalProvider(request, app.getVersion()), new WikisourceLyricsProvider(request, app.getVersion())],
+  localLyrics(library)), Date.now, track => metadata.forLyrics(track))
   const soundCloudPlaylists = new SoundCloudPlaylistImport(library, request, () => enabled('soundcloud'))
   const soundCloudLikes = new SoundCloudLikesImport(library, requestSoundCloudLikes, () => enabled('soundcloud'),
     () => process.env.LUMEN_SOUNDCLOUD_ACCESS_TOKEN)
@@ -195,7 +227,7 @@ async function start(): Promise<void> {
   const catalogs = () => providers.list().filter(provider => playable(provider.id) &&
     provider.capabilities.search && provider.searchScope === 'catalog').map(provider => provider.id)
   const recommendations = new RecommendationService(recommendationCache, audioAnalysis, new RegionalTrendingService(request), {
-    tracks: () => library.tracks(), chartProvider: 'soundcloud',
+    tracks: () => library.tracks().map(track => metadata.forWave(track)), refine: track => metadata.forWave(track), chartProvider: 'soundcloud',
     chartPlayable,
     providers: () => providers.list().filter(provider => playable(provider.id)).map(provider => provider.id),
     catalogs,
@@ -210,7 +242,7 @@ async function start(): Promise<void> {
   const savedWave = db.prepare('SELECT value FROM wave_settings WHERE id=1').get()
   const wave = new WaveService({
     library: () => ({ tracks: library.tracks(), historyEnabled: library.historyEnabled() }),
-    playable, catalogs,
+    playable, catalogs, refine: track => metadata.forWave(track),
     recommendations: () => recommendations.cachedTracks(),
     search: (query, targets, signal) => search.search(query, targets.filter(target => playable(target.providerId)), signal),
     available: async (track, signal) => {
@@ -314,6 +346,14 @@ async function start(): Promise<void> {
       window.setBackgroundColor(tokens.bg)
       // The visible title bar follows the frames sent by the renderer.
     }
+    const sourcesChanged = (['musicbrainz', 'lrclib', 'itunes', 'wikidata'] as const)
+      .some(id => settings.metadata[id] !== next.metadata[id])
+    if (sourcesChanged || disabledChanged) metadata.cancel(true)
+    else if (!next.metadata.automatic && settings.metadata.automatic) metadata.focus(null)
+    if (settings.metadata.wave !== next.metadata.wave) {
+      waveChanged()
+      recommendations.profileChanged()
+    }
     settings = next
     hasSettings = true
     overlay.apply(next)
@@ -388,6 +428,185 @@ async function start(): Promise<void> {
   }
   const withWaveFeedback = <T>(action: LibraryAction, apply: () => T) =>
     waveFeedback.collection(action, apply, Date.now(), wave.feedbackScope)
+  const lyricsTrack = (value: unknown) => {
+    const key = parseTrackKey(value)
+    const track = playable(key.providerId) && library.find(key.providerId, key.trackId)
+    if (!track) throw new Error('Track unavailable')
+    return track
+  }
+  const cpu = app.isPackaged ? join(process.resourcesPath, 'lyrics-native', 'Release', 'whisper-cli.exe') :
+    fileURLToPath(new URL('../lyrics-native/Release/whisper-cli.exe', import.meta.url))
+  const recognition = new LyricsRecognition(db, library, lyrics, join(app.getPath('userData'), 'lyrics-ai'), cpu, state => {
+    if (!window.isDestroyed()) window.webContents.send(channels.recognitionChanged, state)
+  })
+  const recognitionReady = app.getGPUInfo('basic').then(info => {
+    const devices = (info as { gpuDevice?: unknown } | null)?.gpuDevice
+    return Array.isArray(devices) && devices.some(device => device?.vendorId === 0x10de)
+  }, () => false).then(nvidia => recognition.initialize(nvidia))
+  ipcMain.handle(channels.recognitionState, async (event, ...args: unknown[]) => {
+    validate(event, args)
+    await recognitionReady
+    return recognition.state()
+  })
+  ipcMain.handle(channels.recognitionConfigure, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    return recognition.configure(args[0])
+  })
+  ipcMain.handle(channels.recognitionAsset, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    const [id, action] = args
+    if (typeof id !== 'string' || !Object.hasOwn(recognitionAssets, id) || (action !== 'download' && action !== 'delete')) {
+      throw new Error('Invalid recognition asset request')
+    }
+    return recognition.asset(id as RecognitionAsset, action)
+  })
+  ipcMain.handle(channels.recognitionCancelDownload, (event, ...args: unknown[]) => {
+    validate(event, args)
+    recognition.cancelDownload()
+  })
+  ipcMain.handle(channels.recognitionStart, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    if (args[1] !== true) throw new Error('Local recognition requires user authorization')
+    if (!settings.lyrics.useRecognition) throw new Error('Lyrics recognition is disabled')
+    return recognition.start(lyricsTrack(localTrackKey(args[0])), true)
+  })
+  ipcMain.handle(channels.recognitionCancel, (event, ...args: unknown[]) => {
+    validate(event, args)
+    recognition.cancel()
+  })
+  ipcMain.handle(channels.recognitionSave, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    return recognition.save(lyricsTrack(localTrackKey(args[0])), args[1])
+  })
+  ipcMain.handle(channels.lyricsLookup, async (event, ...args: unknown[]) => {
+    validate(event, args, args.length === 4 ? 4 : 3)
+    const [, duration, retry, raw] = args
+    if ((duration !== null && (typeof duration !== 'number' || !Number.isSafeInteger(duration) || duration < 0)) ||
+        typeof retry !== 'boolean') throw new Error('Invalid lyrics lookup')
+    const options: LyricsLookupOptions = {}
+    if (args.length === 4) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid lyrics lookup options')
+      const { query, prefetch } = raw as Record<string, unknown>
+      if (prefetch !== undefined && (typeof prefetch !== 'boolean' || retry || query !== undefined)) throw new Error('Invalid lyrics prefetch')
+      if (query !== undefined) {
+        if (!query || typeof query !== 'object' || Array.isArray(query)) throw new Error('Invalid lyrics query')
+        const { title, artist } = query as Record<string, unknown>
+        if (typeof title !== 'string' || typeof artist !== 'string' || !title.trim() || !artist.trim() ||
+          title.length > 240 || artist.length > 240) throw new Error('Invalid lyrics query')
+        options.query = { title: title.trim(), artist: artist.trim() }
+      }
+      if (prefetch === true) options.prefetch = true
+    }
+    try { return await lyrics.lookup(lyricsTrack(args[0]), duration, retry, settings.lyrics, options) }
+    catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return { match: { status: 'not-found' }, source: null, offsetMs: 0, cancelled: true }
+      }
+      throw error
+    }
+  })
+  ipcMain.handle(channels.lyricsClearCache, (event, ...args: unknown[]) => {
+    validate(event, args)
+    lyrics.clearCache()
+  })
+  ipcMain.handle(channels.lyricsImport, async (event, ...args: unknown[]): Promise<LyricsImportResult> => {
+    validate(event, args, 1)
+    const track = lyricsTrack(args[0])
+    const choice = await dialog.showOpenDialog(window, {
+      title: language('Импортировать текст песни', 'Import lyrics'), properties: ['openFile'],
+      filters: [{ name: 'TXT / LRC / TTML / SRT / WebVTT', extensions: [...lyricsFormats] }],
+    })
+    if (choice.canceled || !choice.filePaths[0] || event.sender.isDestroyed()) return { status: 'cancelled' }
+    const file = await readLyricsFile(choice.filePaths[0]).catch(() => null)
+    if (!file) return { status: 'invalid' }
+    if (event.sender.isDestroyed()) return { status: 'cancelled' }
+    return lyrics.saveImport(track, file.format, file.content)
+  })
+  ipcMain.handle(channels.lyricsOffset, (event, ...args: unknown[]) => {
+    validate(event, args, args.length === 3 ? 3 : 2)
+    const [, offset, variant] = args
+    if (typeof offset !== 'number' || !Number.isInteger(offset) || Math.abs(offset) > lyricsOffsetLimitMs) {
+      throw new Error('Invalid lyrics offset')
+    }
+    if (args.length === 3 && (typeof variant !== 'string' || variant.length > 80)) throw new Error('Invalid lyrics variant')
+    lyrics.setOffset(lyricsTrack(args[0]), offset, typeof variant === 'string' ? variant : undefined)
+  })
+  ipcMain.handle(channels.lyricsSelect, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    const id = args[1]
+    if (id !== null && (typeof id !== 'string' || id.length > 80)) throw new Error('Invalid lyrics variant')
+    return lyrics.select(lyricsTrack(args[0]), id, settings.lyrics)
+  })
+  ipcMain.handle(channels.lyricsEdit, (event, ...args: unknown[]) => {
+    validate(event, args, 3)
+    const [, format, content] = args
+    if ((format !== 'lrc' && format !== 'txt') || typeof content !== 'string' ||
+        Buffer.byteLength(content) > lyricsTextLimit) throw new Error('Invalid lyrics edit')
+    return lyrics.saveImport(lyricsTrack(args[0]), format, content)
+  })
+  ipcMain.handle(channels.lyricsStatuses, (event, ...args: unknown[]) => {
+    validate(event, args)
+    return lyrics.statuses()
+  })
+  function metadataTrack(value: unknown) {
+    const key = parseTrackKey(value)
+    const track = library.find(key.providerId, key.trackId) ??
+      (key.providerId === 'soundcloud' ? catalogTrack(key.trackId) : undefined)
+    if (!track) throw new Error('Unknown track')
+    return track
+  }
+  ipcMain.handle(channels.metadataDetails, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    return metadata.details(metadataTrack(args[0]))
+  })
+  ipcMain.handle(channels.metadataCheck, async (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const track = metadataTrack(args[0])
+    if (!enabled(track.providerId)) throw new Error('Source disabled')
+    await metadata.enqueue(track, 'manual')
+    return metadata.details(track)
+  })
+  ipcMain.handle(channels.metadataEdit, (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    return metadata.edit(metadataTrack(args[0]), parseMetadataEdit(args[1]))
+  })
+  ipcMain.handle(channels.metadataLabels, (event, ...args: unknown[]) => {
+    validate(event, args)
+    return metadata.labels()
+  })
+  ipcMain.handle(channels.metadataClear, (event, ...args: unknown[]) => {
+    validate(event, args)
+    metadata.clear()
+  })
+  ipcMain.handle(channels.metadataBatch, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    if (args[0] === 'start') {
+      if (metadata.status().running) return metadata.status()
+      const keys = db.prepare(`SELECT t.provider_id,t.track_id FROM tracks t
+        WHERE t.favorite=1 OR json_extract(t.metadata,'$.catalogOnly') IS NOT 1
+        UNION SELECT provider_id,track_id FROM playlist_tracks`).all()
+        .map(row => ({ providerId: String(row.provider_id), trackId: String(row.track_id) }))
+        .filter(key => enabled(key.providerId))
+      return metadata.recheck(keys, key => library.find(key.providerId, key.trackId))
+    }
+    if (args[0] === 'stop') metadata.cancel()
+    else if (args[0] !== 'status') throw new Error('Invalid metadata action')
+    return metadata.status()
+  })
+  ipcMain.handle(channels.lyricsFocus, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const track = args[0] === null ? null : lyricsTrack(args[0])
+    lyrics.focus(track)
+    metadata.focus(track)
+  })
+  ipcMain.handle(channels.lyricsOpenSource, async (event, ...args: unknown[]) => {
+    validate(event, args, 2)
+    if (typeof args[1] !== 'string' || args[1].length > 80) throw new Error('Invalid lyrics link')
+    const url = lyrics.sourceUrl(lyricsTrack(args[0]), args[1])
+    if (url && /^https:\/\/(?:lrclib\.net\/|openhymnal\.org\/Lyrics\/[\w%.'~-]+\.html|ru\.wikisource\.org\/w\/index\.php\?oldid=\d+)$/.test(url)) {
+      await shell.openExternal(url)
+    }
+  })
   ipcMain.handle(channels.statistics, (event, ...args: unknown[]) => {
     validate(event, args, 1)
     return statisticsReader.query(parseStatisticsPeriod(args[0]))
@@ -416,12 +635,12 @@ async function start(): Promise<void> {
       const samples = members.filter((_, i) => i % stride === 0)
         .flatMap(row => library.find(String(row.provider_id), String(row.track_id)) ?? [])
       if (!samples.length) throw new Error('Empty Wave playlist')
-      return wave.start(id, waveDirection(seed.kind, samples))
+      return wave.start(id, waveDirection(seed.kind, samples.map(track => metadata.forWave(track))))
     }
     const key = seed.track
     const track = key.providerId === 'soundcloud' ? catalogTrack(key.trackId) : library.find(key.providerId, key.trackId)
     if (!track || (seed.kind === 'artist' && !(track.metadata.artistCredit || track.artist))) throw new Error('Unknown Wave seed')
-    return wave.start(id, waveDirection(seed.kind, [track]))
+    return wave.start(id, waveDirection(seed.kind, [metadata.forWave(track)]))
   })
   ipcMain.handle(channels.wavePreferences, (event, ...args: unknown[]) => {
     validate(event, args)
@@ -526,6 +745,18 @@ async function start(): Promise<void> {
     validate(event, args)
     return customThemes.list()
   })
+  ipcMain.handle(channels.stageThemeChunk, (event, ...args: unknown[]) => {
+    validate(event, args, 3)
+    return customThemes.media.chunk(args[0], args[1], args[2])
+  })
+  ipcMain.handle(channels.readThemeAnimation, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    return customThemes.media.animation(args[0])
+  })
+  ipcMain.handle(channels.discardThemeMedia, (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    customThemes.media.discard(args[0])
+  })
   ipcMain.handle(channels.stageThemeImage, (event, ...args: unknown[]) => {
     validate(event, args, 2)
     return customThemes.stage(args[0], args[1])
@@ -535,7 +766,7 @@ async function start(): Promise<void> {
     const theme = customThemes.save(args[0], args[1])
     const themes = customThemes.list()
     ThemeRegistry.replaceCustom(themes)
-    return { themes, settings: commitSettings({ ...settings, theme: theme.id }, true) }
+    return { themes, settings: commitSettings(settingsWith(settings, { theme: theme.id }), true) }
   })
   ipcMain.handle(channels.duplicateCustomTheme, (event, ...args: unknown[]) => {
     validate(event, args, 2)
@@ -547,10 +778,9 @@ async function start(): Promise<void> {
   const themeFilters = [{ name: 'Lumen theme', extensions: ['lumentheme'] }]
   ipcMain.handle(channels.exportCustomTheme, async (event, ...args: unknown[]) => {
     validate(event, args, 1)
-    const archive = await customThemes.exportArchive(args[0])
     const result = await dialog.showSaveDialog(window, { defaultPath: 'Lumen.lumentheme', filters: themeFilters })
     if (result.canceled || !result.filePath) return false
-    await writeFile(result.filePath, archive, 'utf8')
+    await customThemes.writeArchive(args[0], result.filePath)
     return true
   })
   ipcMain.handle(channels.importCustomTheme, async (event, ...args: unknown[]) => {
@@ -561,17 +791,52 @@ async function start(): Promise<void> {
     try {
       const file = await handle.stat()
       const { size } = file
-      if (!file.isFile() || size < 1 || size > themeArchiveLimit) throw new Error('Invalid theme archive size')
-      const bytes = Buffer.alloc(size)
-      const { bytesRead } = await handle.read(bytes, 0, size, 0)
-      if (bytesRead !== size || (await handle.stat()).size !== size) throw new Error('Theme archive changed while reading')
-      const theme = customThemes.importArchive(bytes.toString('utf8'))
+      if (!file.isFile() || size < 8 || size > themeArchiveLimit + mediaLimit + 8) throw new Error('Invalid theme archive size')
+      const header = Buffer.alloc(8)
+      await handle.read(header, 0, 8, 0)
+      const binary = header.toString('latin1', 0, 4) === 'LUM2'
+      const length = binary ? header.readUInt32BE(4) : size
+      if (length > themeArchiveLimit || length > size) throw new Error('Invalid theme header')
+      const bytes = Buffer.alloc(length)
+      const { bytesRead } = await handle.read(bytes, 0, length, binary ? 8 : 0)
+      if (bytesRead !== length || (await handle.stat()).size !== size) throw new Error('Theme archive changed while reading')
+      const theme = customThemes.importArchive(bytes.toString('utf8'), binary)
+      if ('pending' in theme) {
+        await customThemes.media.importPayload(handle, length + 8, size, theme.pending.video!)
+        return theme
+      }
       const themes = customThemes.list()
       ThemeRegistry.replaceCustom(themes)
       return { themes, settings: commitSettings({ ...settings, theme: theme.id }, true) }
     } finally { await handle.close() }
   })
   const layoutFilters = [{ name: 'Lumen Layout', extensions: ['lumenlayout', 'json'] }]
+  const effectsFilters = [{ name: 'Lumen Effects', extensions: ['lumeneffects'] }]
+  ipcMain.handle(channels.importEffects, async (event, ...args: unknown[]) => {
+    validate(event, args)
+    const result = await dialog.showOpenDialog(window, { properties: ['openFile'], filters: effectsFilters })
+    const path = result.filePaths[0]
+    if (result.canceled || !path) return null
+    if (!(await lstat(path)).isFile()) throw new Error('Invalid effects file')
+    const handle = await open(path, 'r')
+    try {
+      const file = await handle.stat()
+      if (!file.isFile() || file.size > 65536) throw new Error('Invalid effects file')
+      const buffer = Buffer.alloc(file.size)
+      if ((await handle.read(buffer, 0, file.size, 0)).bytesRead !== file.size) throw new Error('Incomplete file')
+      const data = JSON.parse(buffer.toString('utf8'))
+      if (data?.kind !== 'lumen-effects' || data.version !== 1) throw new Error('Unknown effects format')
+      return parsePreset(data)
+    } finally { await handle.close() }
+  })
+  ipcMain.handle(channels.exportEffects, async (event, ...args: unknown[]) => {
+    validate(event, args, 1)
+    const preset = parsePreset(args[0])
+    const result = await dialog.showSaveDialog(window, { defaultPath: 'Lumen.lumeneffects', filters: effectsFilters })
+    if (result.canceled || !result.filePath) return false
+    await writeFile(result.filePath, JSON.stringify({ kind: 'lumen-effects', version: 1, ...preset }, null, 2), 'utf8')
+    return true
+  })
   ipcMain.handle(channels.importFullscreenLayout, async (event, ...args: unknown[]) => {
     validate(event, args)
     const result = await dialog.showOpenDialog(window, { properties: ['openFile'], filters: layoutFilters })
@@ -603,7 +868,12 @@ async function start(): Promise<void> {
     customThemes.delete(args[0])
     const themes = customThemes.list()
     ThemeRegistry.replaceCustom(themes)
-    return { themes, settings: settings.theme === args[0] ? commitSettings({ ...settings, theme: defaults.theme }) : settings }
+    const id = String(args[0])
+    if (settings.theme !== id && !Object.hasOwn(settings.effects.links, id)) return { themes, settings }
+    const links = { ...settings.effects.links }
+    delete links[id]
+    return { themes, settings: commitSettings({ ...settings, theme: settings.theme === id ? defaults.theme : settings.theme,
+      effects: { ...settings.effects, links } }) }
   })
   ipcMain.handle(channels.updateSettings, (event, ...args: unknown[]) => {
     validate(event, args, 1)
@@ -613,7 +883,9 @@ async function start(): Promise<void> {
       return result
     }
     if (args[0] === 'reset-overlay') return commitSettings({ ...settings, overlay: defaults.overlay }, false, false)
-    return commitSettings(settingsWith(settings, args[0]))
+    const next = settingsWith(settings, args[0])
+    if (settings.lyrics.useRecognition && !next.lyrics.useRecognition) recognition.cancel()
+    return commitSettings(next)
   })
   ipcMain.handle(channels.providerAccess, async (event, ...args: unknown[]) => {
     validate(event, args, 2)
@@ -1042,6 +1314,7 @@ async function start(): Promise<void> {
   window.on('closed', () => {
     app.off('before-quit', closeOverlay)
     closeOverlay()
+    metadata.close()
     statisticsReader.close()
     wave.stop()
     clearTimeout(autoTimer)
@@ -1050,6 +1323,7 @@ async function start(): Promise<void> {
     soundCloudPlaylists.reset()
     activeLikes?.controller.abort()
     audioDecoder.close()
+    recognition.close()
     tray?.destroy()
     mainWindow = null
   })

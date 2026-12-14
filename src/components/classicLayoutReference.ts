@@ -9,7 +9,7 @@ export interface ClassicReference {
   elements: Partial<Record<LayoutPart, HTMLElement>>
   volumeZoom: number
 }
-const selectors: Record<LayoutPart, string> = {
+const selectors: Partial<Record<LayoutPart, string>> = {
   cover: '.full-stage .feature-cover', title: '.full-stage .full-track-title', artist: '.full-stage .full-controls > p:not(.full-track-title, .playback-status)',
   favorite: '.full-stage .full-favorite', progress: '.full-stage .progress input', elapsed: '.full-stage .progress > span:first-child',
   duration: '.full-stage .progress > span:last-child', play: '.full-stage .play-key', previous: '.full-stage .transport button:nth-child(2)',
@@ -30,7 +30,9 @@ export function useClassicReference(root: RefObject<HTMLElement | null>, enabled
     const node = root.current
     const elements: ClassicReference['elements'] = {}
     for (const part of layoutParts) {
-      const element = node.querySelector<HTMLElement>(':scope > ' + selectors[part])
+      const selector = selectors[part]
+      if (!selector) continue
+      const element = node.querySelector<HTMLElement>(':scope > ' + selector)
       if (element) elements[part] = element
     }
 

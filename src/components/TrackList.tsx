@@ -1,3 +1,5 @@
+import { openMetadata } from '../store/metadata'
+import { rt } from './LyricsRecognitionSettings'
 import { t } from '../renderer/language'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -110,6 +112,7 @@ export function TrackMenu({ track, actions, queue, onRemove, onHide, toggleCurre
         event.preventDefault()
         buttons[next]?.focus()
       }}>
+      <button type="button" onClick={() => run(() => openMetadata(track))}><Music2 size={15} />{rt('Информация о композиции', 'Song information')}</button>
       <button type="button" onClick={() => run(() => actions.select(track))}><Info size={15} />{t("Информация")}</button>
       <button type="button" onClick={() => run(() => actions.favorite(track))}><Heart size={15} />
         {track.favorite ? t("Убрать из любимых") : t("В любимые")}</button>
@@ -148,6 +151,18 @@ export function TrackMenu({ track, actions, queue, onRemove, onHide, toggleCurre
   </div>
 }
 
+export function groupTracks(tracks: LibraryTrack[], groupBy?: 'none' | 'artist' | 'album' | 'genre') {
+  const groups = new Map<string, LibraryTrack[]>()
+  for (const track of tracks) {
+    const key = groupBy === 'artist' ? artistName(track) : groupBy === 'album' ? track.album || t("Без альбома") :
+      groupBy === 'genre' ? String(track.metadata.genre || t("Жанр не указан")) : ''
+    const group = groups.get(key) ?? []
+    group.push(track)
+    groups.set(key, group)
+  }
+  return groups
+}
+
 export function TrackList({ tracks, actions, selected, empty = t("Треки не найдены"), groupBy, limit = 120, onMove, onRemove,
   selection, showFavorite = false }: {
   tracks: LibraryTrack[]; actions: TrackActions; selected: string | null; empty?: string
@@ -167,14 +182,7 @@ export function TrackList({ tracks, actions, selected, empty = t("Треки н�
   const activeKey = current && trackKey(current)
   const playing = useIsPlaying()
   if (!tracks.length) return <Empty icon={Music2} title={empty} />
-  const groups = new Map<string, LibraryTrack[]>()
-  for (const track of tracks.slice(0, visible)) {
-    const key = groupBy === 'artist' ? artistName(track) : groupBy === 'album' ? track.album || t("Без альбома") :
-      groupBy === 'genre' ? String(track.metadata.genre || t("Жанр не указан")) : ''
-    const group = groups.get(key) ?? []
-    group.push(track)
-    groups.set(key, group)
-  }
+  const groups = groupTracks(tracks.slice(0, visible), groupBy)
   return <div className={'track-list' + (onMove ? ' reorderable' : '') + (showFavorite ? ' track-list-with-favorite' : '')} aria-label={t("Треки")}>
     <div className="track-header track-grid">
       <span>#</span><span>{t("Название")}</span><span className="track-album">{t("Альбом")}</span>

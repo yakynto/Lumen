@@ -6,6 +6,7 @@ import { currentTrack, isRunning, PlaybackEngine } from '../playback/PlaybackEng
 import { restoreSession, saveSession } from '../playback/session'
 import { installMediaControls } from '../playback/mediaControls'
 import type { LibraryTrack } from '../types/library'
+import { bindMetadata, displayTrack } from './metadata'
 import { useLibrary } from './useLibrary'
 import { useRecommendations } from './useRecommendations'
 import { ListeningHistory } from '../playback/listeningHistory'
@@ -34,7 +35,13 @@ playback.register('soundcloud', emit => new SoundCloudAudio(soundCloudFrame, emi
 
 export const canPlay = (track: LibraryTrack) => !track.missing && providerEnabled(track.providerId) && playback.supports(track.providerId)
   && !!useLibrary.getState().status?.providers.find(provider => provider.id === track.providerId)?.capabilities.playback
-export const wavePlayback = new WavePlayback(playback, window.lumen, canPlay)
+export const wavePlayback = new WavePlayback(playback, {
+  startWave: window.lumen.startWave, stopWave: window.lumen.stopWave,
+  async fillWave(request) {
+    const batch = await window.lumen.fillWave(request)
+    return { ...batch, tracks: batch.tracks.map(displayTrack) }
+  },
+}, canPlay)
 window.lumen.onWaveChanged(() => { wavePlayback.refresh(); refreshWaveProfile() })
 export function startWave(seed?: WaveSeed, direction = '') {
   void wavePlayback.start(seed, direction)
@@ -63,7 +70,27 @@ function reconcile(tracks: LibraryTrack[]) {
     track => wave && !known.has(trackKey(track)) && !!track.metadata.catalogOnly && canPlay(track))
 }
 
+let updatingMetadata = false
+bindMetadata(key => {
+  const { library } = useLibrary.getState()
+  const apply = (track: LibraryTrack) => !key || trackKey(track) === key ? displayTrack(track) : track
+  const tracks = library.tracks.map(apply)
+  if (tracks.some((track, i) => track !== library.tracks[i])) {
+    updatingMetadata = true
+    try { useLibrary.setState({ library: { ...library, tracks } }) }
+    finally { updatingMetadata = false }
+  }
+  const { queue } = playback.state()
+  const updated = queue.map(entry => {
+    const track = apply(entry.track)
+    return track === entry.track ? entry : { ...entry, track }
+  })
+  if (updated.some((entry, i) => entry !== queue[i])) playback.store.setState({ queue: updated })
+  window.dispatchEvent(new Event(statisticsResetEvent))
+})
+
 useLibrary.subscribe((state, previous) => {
+  if (updatingMetadata) return
   if (!state.status || state.library === previous.library) return
   statistics.setSuspended(resettingStatistics || closingStatistics || !state.library.historyEnabled)
   if (state.library.historyEnabled !== previous.library.historyEnabled) listening.reset(performance.now())

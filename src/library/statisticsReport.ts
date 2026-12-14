@@ -20,12 +20,18 @@ function daily(db: DatabaseSync, from: string, until: string) {
     .map(row => ({ day: String(row.day), ...activity(row) }))
 }
 
+// Resolve the labels at read time so old listening events remain immutable.
+const metadataJoin = `LEFT JOIN resolved_metadata m USING(provider_id,track_id)`
+const useMetadata = "coalesce((SELECT json_extract(value,'$.metadata.statistics') FROM app_preferences WHERE id=1),1)"
+const label = (field: 'title' | 'artist' | 'genre', fallback: string) =>
+  `coalesce(CASE WHEN ${useMetadata} THEN json_extract(m.info,'$.${field}') END,${fallback})`
+
 function dailyLeaders(db: DatabaseSync, from: string, until: string): DayTrack[] {
   return db.prepare(`WITH appearances AS (
-    SELECT qualified_day day,provider_id,track_id,title,artwork,qualified_at,started_at,id,
+    SELECT qualified_day day,provider_id,track_id,${label('title', 's.title')} title,artwork,qualified_at,started_at,id,
       count(*) OVER (PARTITION BY qualified_day,provider_id,track_id) plays,
       row_number() OVER (PARTITION BY qualified_day,provider_id,track_id ORDER BY started_at DESC,id DESC) recency
-    FROM statistics_sessions WHERE qualified_day>=? AND qualified_day<?
+    FROM statistics_sessions s ${metadataJoin} WHERE qualified_day>=? AND qualified_day<?
   ), leaders AS (
     SELECT *,row_number() OVER (PARTITION BY day ORDER BY plays DESC,qualified_at DESC,provider_id,track_id) rank
     FROM appearances WHERE recency=1
@@ -49,8 +55,9 @@ function selectPeriod(db: DatabaseSync, from: string, until: string) {
       SELECT id,sum(ms) ms,sum(plays) plays,sum(skips) skips,sum(completed) completed,
         sum(coalesce(known,0)) known,sum(legacy) legacy FROM events GROUP BY id
     )
-    SELECT s.provider_id,s.track_id,s.title,s.artist,s.artwork,s.started_at,
-      json_extract(s.metadata,'$.genre') genre,r.* FROM rollup r JOIN statistics_sessions s USING(id)
+    SELECT s.provider_id,s.track_id,${label('title', 's.title')} title,${label('artist', 's.artist')} artist,s.artwork,s.started_at,
+      ${label('genre', "json_extract(s.metadata,'$.genre')")} genre,r.*
+      FROM rollup r JOIN statistics_sessions s USING(id) ${metadataJoin}
   `).run(from, until, from, until, from, until)
 }
 

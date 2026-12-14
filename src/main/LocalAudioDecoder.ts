@@ -12,8 +12,8 @@ export class LocalAudioDecoder {
   private view: WebContentsView | undefined
   private job: { source: LocalSource; identity: string } | undefined
 
-  constructor() {
-    const isolated = session.fromPartition('lumen-audio-analysis')
+  constructor(private readonly purpose: 'analysis' | 'lyrics' = 'analysis') {
+    const isolated = session.fromPartition(`lumen-audio-${purpose}`)
     isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     isolated.setPermissionCheckHandler(() => false)
     isolated.protocol.handle('lumen', async request => {
@@ -33,7 +33,8 @@ export class LocalAudioDecoder {
       const job = this.job
       if (request.url !== 'lumen://analysis/audio' || !job) return blocked()
       const { handle, size } = await openLocalFile(job.source.path, job.identity)
-      if (size > audioAnalysisMaxBytes || job !== this.job) { await handle.close(); return blocked() }
+      const limit = this.purpose === 'lyrics' ? 160 * 1024 * 1024 : audioAnalysisMaxBytes
+      if (size > limit || job !== this.job) { await handle.close(); return blocked() }
       const stream = handle.createReadStream({ signal: request.signal })
       return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { headers: {
         ...headers, 'Content-Type': 'application/octet-stream', 'Content-Length': String(size),
@@ -69,12 +70,33 @@ export class LocalAudioDecoder {
     finally { clearTimeout(timeout); this.job = undefined }
   }
 
-  private async run(): Promise<unknown> {
+  async lyricsAudio(source: LocalSource, identity: string, isolate: boolean, signal: AbortSignal) {
+    signal.throwIfAborted()
+    if (this.purpose !== 'lyrics' || this.job) throw new Error('Lyrics audio decoder unavailable')
+    this.job = { source, identity }
+    const stop = () => this.close()
+    signal.addEventListener('abort', stop, { once: true })
+    const timer = setTimeout(stop, 45_000)
+    try {
+      const result = await this.run(`window.prepareLyricsAudio(${isolate})`) as { mix: Uint8Array; isolated: Uint8Array | null }
+      if (!(result?.mix instanceof Uint8Array) || (result.isolated !== null && !(result.isolated instanceof Uint8Array))) {
+        throw new Error('Unsupported or overly long audio')
+      }
+      return result
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+      this.job = undefined
+      this.close()
+    }
+  }
+
+  private async run(expression = 'window.analyzeLocalAudio()'): Promise<unknown> {
     if (!this.view || this.view.webContents.isDestroyed()) {
       const view = this.view = this.createView()
       await view.webContents.loadURL(entry)
     }
-    return this.view.webContents.executeJavaScript('window.analyzeLocalAudio()')
+    return this.view.webContents.executeJavaScript(expression)
   }
 
   close() {

@@ -14,7 +14,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "node scripts/build-icon.mjs && pnpm typecheck && node scripts/build.mjs && vite build",
+    "build": "node scripts/build-icon.mjs && pnpm typecheck && node scripts/prepare-whisper.mjs && node scripts/build.mjs && vite build",
     "start": "electron .",
     "dev": "pnpm build && electron .",
     "smoke": "pnpm build && node scripts/smoke.mjs && node scripts/smoke.mjs --soundcloud && node scripts/smoke.mjs --wave && node scripts/smoke.mjs --zapret",
@@ -40,6 +40,10 @@
     "typescript": "~5.9.3",
     "vite": "^7.2.0",
     "vitest": "^4.0.0",
+    "yaml": "2.9.0",
     "zustand": "^5.0.0"
+  },
+  "dependencies": {
+    "saxes": "^6.0.0"
   }
 }

@@ -1,7 +1,8 @@
+import { ThemeMediaStore } from './ThemeMediaStore'
 import { nativeImage } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { customThemeId, normalizedThemeImageLimit, palettePhotoSource, parseThemeDraft, themeColor, themePhotoLimit, themeSampleSide,
@@ -43,7 +44,9 @@ export class CustomThemes {
   private readonly staged = new Map<string, StagedImage>()
   private readonly themes = new Map<string, CustomTheme>()
 
+  readonly media: ThemeMediaStore
   constructor(private readonly db: DatabaseSync, private readonly directory: string) {
+    this.media = new ThemeMediaStore(join(directory, 'media'), () => this.list().flatMap(theme => theme.video ?? []))
     for (const row of db.prepare('SELECT value FROM custom_themes ORDER BY rowid').all()) {
       try {
         const theme = JSON.parse(String(row.value)) as CustomTheme
@@ -102,6 +105,7 @@ export class CustomThemes {
   save(id: unknown, raw: unknown, importedPalette?: CustomTheme['palette']): CustomTheme {
     const previous = id === null ? null : this.require(id)
     const draft = parseThemeDraft(raw)
+    if (draft.video) this.media.verify(draft.video)
     const staged = this.staged.get(draft.imageHash)
     const saved = this.list().find(theme => theme.imageHash === draft.imageHash)
     const dominant = saved?.dominant ?? staged?.dominant
@@ -125,6 +129,8 @@ export class CustomThemes {
       throw error
     }
     this.themes.set(theme.id, theme)
+    if (theme.video) this.media.commit(theme.video.hash)
+    if (previous?.video) this.media.removeUnused(previous.video.hash)
     this.staged.delete(theme.imageHash)
     if (previous && previous.imageHash !== theme.imageHash) this.removeUnusedImage(previous.imageHash)
     return theme
@@ -134,6 +140,13 @@ export class CustomThemes {
     return this.save(null, { ...this.require(id), name })
   }
 
+  async writeArchive(id: unknown, path: string) {
+    const theme = this.require(id)
+    const json = await this.exportArchive(id)
+    if (theme.video) await this.media.writeArchive(path, json, theme.video)
+    else await writeFile(path, json)
+  }
+
   async exportArchive(id: unknown) {
     const theme = this.require(id)
     const { name, accent, photo, colors, imageHash } = theme
@@ -141,11 +154,11 @@ export class CustomThemes {
     if (bytes.length > normalizedThemeImageLimit) throw new Error('Theme image is too large')
     const analysis = theme.lightness === undefined || !theme.inverted ? this.analyzeSaved(imageHash) : undefined
     const sample = { dominant: theme.dominant, lightness: theme.lightness ?? analysis?.lightness ?? 50 }
-    return JSON.stringify({ format: 'lumen-theme', version: 1, settings: { name, accent, photo, colors },
+    return JSON.stringify({ format: 'lumen-theme', version: 1, settings: { name, accent, photo, colors, video: theme.video, solid: theme.solid },
       palette: theme.palette, sample, inverted: theme.inverted ?? analysis?.inverted ?? sample, image: bytes.toString('base64') })
   }
 
-  importArchive(text: string) {
+  importArchive(text: string, binary: boolean) {
     if (Buffer.byteLength(text) > themeArchiveLimit) throw new Error('Theme archive is too large')
     const value = JSON.parse(text) as { format?: unknown; version?: unknown; settings?: object; palette?: unknown;
       sample?: unknown; inverted?: unknown; image?: unknown } | null
@@ -164,6 +177,8 @@ export class CustomThemes {
     const dimension = size.width >= size.height ? 'width' : 'height'
     const thumbnail = image.resize({ [dimension]: Math.min(256, Math.max(size.width, size.height)), quality: 'good' }).toJPEG(82)
     this.staged.set(hash, { hash, ...sample, inverted, photo: bytes, thumbnail })
+    if (!!draft.video !== binary) { this.staged.delete(hash); throw new Error('Invalid theme media') }
+    if (draft.video) return { pending: draft }
     try { return this.save(null, draft, palette) }
     finally { this.staged.delete(hash) }
   }
@@ -172,6 +187,7 @@ export class CustomThemes {
     const theme = this.require(id)
     this.db.prepare('DELETE FROM custom_themes WHERE id=?').run(theme.id)
     this.themes.delete(theme.id)
+    if (theme.video) this.media.removeUnused(theme.video.hash)
     this.removeUnusedImage(theme.imageHash)
   }
 

@@ -44,5 +44,6 @@ await Promise.all([
 await Promise.all([
   copyFile('node_modules/@fontsource-variable/inter/LICENSE', 'dist/Inter-LICENSE.txt'),
   copyFile('node_modules/lucide-react/LICENSE', 'dist/Lucide-LICENSE.txt'),
+  copyFile('node_modules/yaml/LICENSE', 'dist/YAML-LICENSE.txt'),
   copyFile('build/lumen.ico', 'dist/main/lumen.ico'),
 ])

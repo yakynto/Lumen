@@ -38,7 +38,11 @@ function scrollTarget(path: EventTarget[], direction: number) {
 }
 
 const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
-const nativeControls = 'input, select, textarea, [contenteditable]:not([contenteditable=false]), [role=slider], [role=spinbutton], [role=scrollbar]'
+function handlesOwnWheel(node: EventTarget) {
+  if (node instanceof HTMLSelectElement) return node.multiple || node.size > 1 || node.matches(':open')
+  if (node instanceof HTMLInputElement) return node.type !== 'range'
+  return node instanceof Element && node.matches('textarea, [contenteditable]:not([contenteditable=false]), [role=spinbutton], [role=scrollbar]')
+}
 
 export class WheelScroll {
   private config: WheelScrollSettings | null = null
@@ -77,7 +81,7 @@ export class WheelScroll {
     const distance = wheelDistance(event)
     const path = event.composedPath()
     if (!distance || event.defaultPrevented || !event.cancelable ||
-        path.some(node => node instanceof Element && node.matches(nativeControls))) {
+        path.some(handlesOwnWheel)) {
       this.cancel()
       return
     }

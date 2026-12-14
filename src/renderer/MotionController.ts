@@ -63,6 +63,10 @@ class MotionController {
     return this.allows('cards') && !this.profile.reduce
   }
 
+  lyricsScrollDuration() {
+    return this.allows('panels') && !this.profile.reduce ? this.duration('panel') : 0
+  }
+
   carouselDuration() {
     return this.allowsSmoothScroll() || (this.profile.performance && !this.profile.reduce && this.allows('controls'))
       ? this.duration('carousel') : 0

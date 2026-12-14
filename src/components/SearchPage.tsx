@@ -12,6 +12,8 @@ import { Empty, SearchBox } from './ui'
 import { SearchTrackList } from './SearchTrackList'
 
 const historyKey = 'lumen.search.history'
+import { displayTrack, useMetadata } from '../store/metadata'
+
 const empty: SearchResult = { tracks: [], next: [], failed: [] }
 let sequence = 0
 
@@ -34,6 +36,7 @@ export function SearchPage({ tracks, revision, providers, query, setQuery, actio
   const [sourceFilter, setSourceFilter] = useState('')
   const source = fixedSource ?? (providers?.some(provider => provider.id === sourceFilter) ? sourceFilter : '')
   const [history, setHistory] = useState(readHistory)
+  useMetadata(state => state.revision)
   const [result, setResult] = useState(empty)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
@@ -107,7 +110,7 @@ export function SearchPage({ tracks, revision, providers, query, setQuery, actio
     const row = saved.get(trackKey(track))
     if (row) return [row]
     if (track.providerId !== 'soundcloud' || soundCloud?.searchScope !== 'catalog') return []
-    return [{ ...track, searchOnly: true, favorite: false, likedAt: null, likeOrder: null, missing: false, addedOrder: null, lastPlayed: null }]
+    return [{ ...displayTrack(track), searchOnly: true, favorite: false, likedAt: null, likeOrder: null, missing: false, addedOrder: null, lastPlayed: null }]
   })
   const savedSoundCloud = soundCloud?.searchScope === 'library'
   const showSoundCloudScope = savedSoundCloud && (source === soundCloud.id || !source && !!term)

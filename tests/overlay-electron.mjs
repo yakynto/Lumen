@@ -358,6 +358,11 @@ app.once('browser-window-created', (_event, main) => {
         await shortcut('J')
         await check(overlay, item('.overlay-identity strong') + '?.textContent === ' + JSON.stringify(nextInOrder) + ' && ' +
           '!!' + item('[aria-label="Пауза"]') + ' && ' + item('.overlay-progress input') + '?.max === "16000"')
+        for (const [label, expected] of [['Следующий трек', firstInOrder], ['Предыдущий трек', nextInOrder]]) {
+          await click(overlay, '[aria-label="' + label + '"]:enabled')
+          await check(main, currentTitle + JSON.stringify(expected))
+          await check(overlay, item('.overlay-identity strong') + '?.textContent === ' + JSON.stringify(expected))
+        }
         await call(overlay, { kind: 'hide' })
         await settings(main, { overlay: { nowPlaying: false } })
         await wait(() => !toast.isVisible(), 'Disabling notifications closes a visible toast')

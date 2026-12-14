@@ -1,5 +1,8 @@
 import { defaultThemeId, ThemeRegistry } from '../themes/ThemeRegistry'
+import { effectsDefaults, parseEffects, type EffectsSettings } from './effects'
 import { defaultMotion, motionWith, type MotionSettings } from './motion'
+import { metadataDefaults, metadataWith, type MetadataPreferences } from './metadata'
+import { lyricsDefaults, lyricsPreferencesWith, type LyricsPreferences } from './lyrics'
 import { defaultPlaybackRate, playbackRates, type PlaybackRate } from './playbackSpeed'
 import { overlayDefaults, overlaySettingsWith, type OverlaySettings } from './overlaySettings'
 
@@ -34,6 +37,8 @@ export const favoritesSorts = ['recent', 'oldest', 'title', 'artist', 'duration'
 export type FavoritesSort = typeof favoritesSorts[number]
 
 export interface AppSettings extends FullscreenAppearance {
+  metadata: MetadataPreferences
+  lyrics: LyricsPreferences
   language: 'ru' | 'en'
   login: boolean
   minimizeToTray: boolean
@@ -49,12 +54,14 @@ export interface AppSettings extends FullscreenAppearance {
   scale: number
   compact: boolean
   favoritesView: 'list' | 'grid'
+  localView: 'list' | 'grid'
   favoritesSort: FavoritesSort
   collapsed: boolean
   panel: boolean
   glow: boolean
   glowIntensity: number
   animations: boolean
+  effects: EffectsSettings
   motion: MotionSettings
   autoScan: boolean
   disabledProviders: string[]
@@ -63,9 +70,11 @@ export interface AppSettings extends FullscreenAppearance {
   overlay: OverlaySettings
 }
 
-export type SettingsPatch = Partial<Omit<AppSettings, 'overlay'>> & { overlay?: Partial<OverlaySettings> }
+export type SettingsPatch = Partial<Omit<AppSettings, 'overlay' | 'lyrics' | 'metadata'>> & { metadata?: Partial<MetadataPreferences>; overlay?: Partial<OverlaySettings>; lyrics?: Partial<LyricsPreferences> }
 
 export const defaults: AppSettings = {
+  metadata: metadataDefaults,
+  lyrics: lyricsDefaults,
   ...fullscreenDefaults,
   ...fullscreenGlowDefaults,
   fullscreenStyle: 'blurred-artwork',
@@ -74,9 +83,10 @@ export const defaults: AppSettings = {
   restoreTrack: true, restoreQueue: true, autoplay: false,
   playbackRate: defaultPlaybackRate, preservePitch: true,
   theme: defaultThemeId, accent: ThemeRegistry.get(defaultThemeId).tokens.accent,
-  background: ThemeRegistry.get(defaultThemeId).tokens.bg, scale: 100, compact: false, favoritesView: 'list', collapsed: false,
+  background: ThemeRegistry.get(defaultThemeId).tokens.bg, scale: 100, compact: false, favoritesView: 'list', localView: 'list', collapsed: false,
   favoritesSort: 'recent',
   panel: true, glow: true, glowIntensity: 42, animations: true, autoScan: false,
+  effects: effectsDefaults,
   motion: defaultMotion,
   disabledProviders: [], hotkeys: true, shortcuts: defaultShortcuts, overlay: overlayDefaults,
 }
@@ -116,8 +126,17 @@ export function settingsWith(base: AppSettings, value: unknown): AppSettings {
         result.playbackRate = rate
         break
       }
+      case 'effects':
+        result.effects = parseEffects(input)
+        break
       case 'motion':
         result.motion = motionWith(base.motion, input)
+        break
+      case 'metadata':
+        result.metadata = metadataWith(base.metadata, input)
+        break
+      case 'lyrics':
+        result.lyrics = lyricsPreferencesWith(base.lyrics, input)
         break
       case 'overlay':
         result.overlay = overlaySettingsWith(base.overlay, input)
@@ -126,9 +145,10 @@ export function settingsWith(base: AppSettings, value: unknown): AppSettings {
         if (input !== 'ru' && input !== 'en') throw new Error('Invalid language')
         result.language = input
         break
+      case 'localView':
       case 'favoritesView':
-        if (input !== 'list' && input !== 'grid') throw new Error('Invalid favorites view')
-        result.favoritesView = input
+        if (input !== 'list' && input !== 'grid') throw new Error('Invalid track view')
+        result[key] = input
         break
       case 'favoritesSort': {
         const sort = favoritesSorts.find(sort => sort === input)
@@ -197,6 +217,9 @@ export function settingsWith(base: AppSettings, value: unknown): AppSettings {
   }
   if (!Object.hasOwn(patch, 'motion') && Object.hasOwn(patch, 'animations')) {
     result.motion = { ...base.motion, mode: result.animations ? (base.motion.mode === 'off' ? 'standard' : base.motion.mode) : 'off' }
+  }
+  if (result.theme !== base.theme && !Object.hasOwn(patch, 'effects') && Object.hasOwn(result.effects.links, result.theme)) {
+    result.effects = { ...result.effects, mix: result.effects.links[result.theme]! }
   }
   result.animations = result.motion.mode !== 'off'
   return result

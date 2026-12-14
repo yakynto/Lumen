@@ -1,18 +1,21 @@
+import { Scene } from './EffectsCanvas'
 import { t } from '../renderer/language'
 import { ThemeSwitchButton } from './ThemeSwitchButton'
 import {
   Cloud, FolderSearch, Heart, ListMusic, Maximize, Minimize, PanelRightClose, Pause, Play,
   GripVertical, Pencil, Repeat1, Repeat2, Shuffle, SkipBack, SkipForward, Volume2, VolumeX, X,
+  Image, ImageOff, LocateFixed,
 } from 'lucide-react'
 import type { LibraryTrack } from '../types/library'
 import { artistName, Cover, duration, IconButton, ProviderIcon } from './ui'
 import { canPlay, playback, usePlayback, useCurrentTrack } from '../store/usePlayback'
-import { currentTrack, isRunning, type PlayerState } from '../playback/PlaybackEngine'
+import { currentTrack, isRunning, queueNavigation, type PlayerState } from '../playback/PlaybackEngine'
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { progressKey, usePlaybackProgress } from '../renderer/usePlaybackProgress'
 import { usePreferences } from '../store/preferences'
 import { trackKey } from '../types/track'
 import { ArtworkAtmosphere } from './ArtworkAtmosphere'
+import { useQueueNavigation } from './useQueueNavigation'
 import { useReorderDrag } from './reorderDrag'
 import type { FullscreenAppearance } from '../types/settings'
 import { fullscreenBackdrops } from './FullscreenBackdrop'
@@ -23,8 +26,10 @@ import { LayoutCanvas, layoutSlot, type LayoutSlot } from './LayoutCanvas'
 import { LayoutEditor } from './LayoutEditor'
 import { lt } from './LayoutLibrary'
 import { activeLayout, useFullscreenLayouts } from '../store/fullscreenLayouts'
-import type { LayoutDesign } from '../types/fullscreenLayout'
+import { builtinLayout, layoutParts, type LayoutDesign } from '../types/fullscreenLayout'
+import { changeItems, resolvedItem } from '../renderer/layoutGeometry'
 import { classicLayout, useClassicReference } from './classicLayoutReference'
+import { FullscreenLyrics, LyricsControl, LyricsIcon } from './LyricsControl'
 
 const fill = (value: number) => ({ '--range-fill': Math.min(100, Math.max(0, value)) + '%' }) as CSSProperties
 
@@ -34,19 +39,19 @@ function Transport({ selected, start, preview = false, slot = plainSlot }: {
   selected: LibraryTrack | undefined; start?: (track: LibraryTrack) => void; preview?: boolean; slot?: LayoutSlot
 }) {
   const state = usePlayback()
-  const { mode, queue, position, active, phase } = state
+  const { mode, queue, phase } = state
   const wave = mode === 'wave'
   const shuffle = !wave && state.shuffle
   const repeat = wave ? 'off' : state.repeat
   const current = currentTrack(state)
-  const index = queue.findIndex(entry => entry.id === active)
+  const { canPrevious, canNext } = queueNavigation(state)
   const playing = isRunning(phase)
   const { step, toggle, toggleShuffle, toggleRepeat } = playback
   const repeatLabel = { off: t("выключен"), one: t("один трек"), all: t("вся очередь") }[repeat]
   return <div className="transport">
     {slot('shuffle', <IconButton icon={Shuffle} label={t("Перемешивание")} className="transport-mode" aria-pressed={shuffle}
       disabled={wave} onClick={preview ? undefined : toggleShuffle} />)}
-    {slot('previous', <IconButton icon={SkipBack} label={t("Предыдущий трек")} disabled={!current || (repeat !== 'all' && index < 1 && position <= 3000)} onClick={preview ? undefined : () => step(-1)} />)}
+    {slot('previous', <IconButton icon={SkipBack} label={t("Предыдущий трек")} disabled={!canPrevious} onClick={preview ? undefined : () => step(-1)} />)}
     {slot('play', <IconButton icon={playing ? Pause : Play} label={playing ? t("Пауза") : t("Воспроизвести")} className="play-key"
       disabled={!(playing || current && canPlay(current) || selected && canPlay(selected) || !current && queue.length)}
       onClick={preview ? undefined : () => {
@@ -55,7 +60,7 @@ function Transport({ selected, start, preview = false, slot = plainSlot }: {
         else void playback.resume()
       }} />)}
     {slot('next', <IconButton icon={SkipForward} label={t("Следующий трек")}
-      disabled={!queue.length || (repeat !== 'all' && index >= queue.length - 1)} onClick={preview ? undefined : () => step(1)} />)}
+      disabled={!canNext} onClick={preview ? undefined : () => step(1)} />)}
     {slot('repeat', <IconButton icon={repeat === 'one' ? Repeat1 : Repeat2} label={t("Повтор · ") + repeatLabel} className="transport-mode" disabled={wave}
       aria-pressed={repeat !== 'off'} onClick={preview ? undefined : toggleRepeat} />)}
   </div>
@@ -112,6 +117,7 @@ export function PlayerBar({ queueOpen, toggleQueue, expand, selected, start, onF
       <div className="player-cloud-slot">
         {current?.providerId === 'soundcloud' && phase !== 'Error' && phase !== 'Idle' && <SoundCloudWidgetToggle />}
       </div>
+      <LyricsControl track={current} fullscreen={fullscreen} />
       <IconButton icon={ListMusic} label={t("Очередь")} onClick={toggleQueue} aria-expanded={queueOpen} />
       <IconButton id="enter-fullscreen" icon={Maximize} label={t("Полноэкранный плеер")} onClick={expand} />
     </div>
@@ -142,13 +148,15 @@ function Volume({ preview = false }: { preview?: boolean }) {
       aria-label={t("Громкость")} /></div>
 }
 
-function Queue({ inDrawer = false }: { inDrawer?: boolean }) {
+function Queue({ inDrawer = false, open = true }: { inDrawer?: boolean; open?: boolean }) {
   const { queue, active } = usePlayback()
   const drag = useReorderDrag('queue', playback.move)
+  const navigation = useQueueNavigation(open, active, queue)
   return <section className="queue" aria-label={t("Очередь")}>
     <div className="queue-heading"><h2>{!inDrawer && <ListMusic size={16} />}{inDrawer ? t("Треки") + ' · ' : t("Очередь · ")}{queue.length}</h2>
+      {navigation.outside && <IconButton className="queue-return" icon={LocateFixed} label={t("К текущему треку")} onClick={navigation.reveal} />}
       {!!queue.length && <button className="text-button" onClick={playback.clear}>{t("Очистить")}</button>}</div>
-    {queue.length ? <div className="queue-items">{queue.map(({ id, track }, index) => <div key={id}
+    {queue.length ? <div className="queue-items" ref={navigation.list}>{queue.map(({ id, track }, index) => <div key={id} ref={id === active ? navigation.current : undefined}
       className={'queue-row' + (id === active ? ' current-entry' : '') + drag.classFor(id)} {...drag.row(id)}>
       <span className="queue-grip" role="button" tabIndex={0} {...drag.handle(id)}
         title={t("Перетащите или нажмите Alt+↑ / Alt+↓")} aria-label={t("Изменить порядок · ") + track.title}
@@ -167,9 +175,9 @@ function Queue({ inDrawer = false }: { inDrawer?: boolean }) {
   </section>
 }
 
-export function TrackPanel({ track, glow, queueOnly, close, source, onFavorite, start, relocate }: {
+export function TrackPanel({ open, track, glow, queueOnly, close, source, onFavorite, start, relocate }: {
   track: LibraryTrack | undefined; glow: boolean; close: () => void
-  queueOnly: boolean
+  open: boolean; queueOnly: boolean
   source: (id: string) => string; onFavorite: (track: LibraryTrack) => void
   start: (track: LibraryTrack) => void; relocate: (track: LibraryTrack) => void
 }) {
@@ -187,7 +195,7 @@ export function TrackPanel({ track, glow, queueOnly, close, source, onFavorite, 
         <small>{artistName(inQueue)}</small>
       </span>
     </div>}
-    <Queue inDrawer />
+    <Queue open={open} inDrawer />
   </aside>
   return <aside className="track-panel" aria-label={t("Текущий трек и очередь")}>
     <ArtworkAtmosphere artwork={(activeTrack ?? track)?.artwork} enabled={glow} />
@@ -219,7 +227,7 @@ export function TrackPanel({ track, glow, queueOnly, close, source, onFavorite, 
     </> : <div className="selected-heading"><div className="track-text">
       <strong>{t("Нет текущего трека")}</strong><small>{t("Выберите трек, чтобы увидеть детали.")}</small>
     </div></div>}
-    <Queue />
+    <Queue open={open} />
     </div>
   </aside>
 }
@@ -270,8 +278,19 @@ function FullscreenLayout({ rootRef, close, closing, track, glow, start, onFavor
   const layoutLibrary = useFullscreenLayouts()
   const storedDesign = activeLayout(layoutLibrary)
   const [edit, setEdit] = useState<LayoutDesign>()
-  const positioned = !!edit || layoutLibrary.active !== 'Classic'
-  const hasClassic = !positioned || !!edit || storedDesign.classicReference === true
+  const [lyricsOpen, setLyricsOpen] = useState<boolean | null>(null)
+  const [lyricsOnly, setLyricsOnly] = useState(false)
+  const storedLyrics = !resolvedItem(storedDesign, 'lyrics').hidden
+  const showLyrics = lyricsOpen ?? storedLyrics
+  const temporary = showLyrics && !storedLyrics
+  const lyricsDesign = temporary ? builtinLayout('Lyrics') : storedDesign
+  const onlyLyrics = showLyrics && lyricsOnly && !edit
+  const displayDesign = onlyLyrics ? changeItems(lyricsDesign, {
+    ...Object.fromEntries(layoutParts.filter(part => part !== 'lyrics').map(part => [part, { hidden: true }])),
+    lyrics: { x: 50, y: 50, width: 84, height: 94, scale: 100 },
+  }) : showLyrics ? lyricsDesign : changeItems(storedDesign, { lyrics: { hidden: true } })
+  const positioned = !!edit || temporary || layoutLibrary.active !== 'Classic'
+  const hasClassic = !positioned || !!edit || displayDesign.classicReference === true
   const fullRoot = useRef<HTMLElement>(null)
   const openedOnMount = useRef(false)
   const { fullscreenScale, fullscreenCover, fullscreenText, fullscreenControls, fullscreenProgress, fullscreenStyle } = appearance
@@ -300,7 +319,8 @@ function FullscreenLayout({ rootRef, close, closing, track, glow, start, onFavor
   const reference = useClassicReference(fullRoot, hasClassic && positioned, appearance, identity, mode === 'wave')
   function beginEdit() {
     setQueueOpen(false)
-    setEdit(layoutLibrary.active === 'Classic' ? classicLayout : storedDesign)
+    setLyricsOnly(false)
+    setEdit(temporary ? lyricsDesign : layoutLibrary.active === 'Classic' ? classicLayout : storedDesign)
   }
   useLayoutEffect(() => {
     if (startEditing && !closing && !openedOnMount.current) {
@@ -314,7 +334,7 @@ function FullscreenLayout({ rootRef, close, closing, track, glow, start, onFavor
   }
   const Root = preview ? 'div' : 'main'
   const { component: Backdrop, followsCover } = fullscreenBackdrops[fullscreenStyle]
-  const backdrop = <Backdrop key={edit ? 'editor' : positioned ? 'layout' : 'classic'}
+  const backdrop = <Backdrop key={edit ? 'editor' : positioned ? displayDesign.base : 'classic'}
     artwork={artwork?.artwork} glow={glow} appearance={appearance} />
   const cover = <Cover track={artwork} animated large className="feature-cover" />
   const title = shown?.title ?? t("Ничего не играет")
@@ -340,6 +360,7 @@ function FullscreenLayout({ rootRef, close, closing, track, glow, start, onFavor
     {layoutSlot('speed', <PlaybackSpeedControl providerId={shown?.providerId ?? 'local'} active={!closing && !edit && !preview} />)}
     {layoutSlot('queue', queueButton)}
     {layoutSlot('logo', <ThemeSwitchButton />)}
+    {layoutSlot('lyrics', <FullscreenLyrics track={current} preview={preview || !!edit} />)}
     {!preview && (mode === 'wave' || edit) && <>
       {layoutSlot('wave-badge', <WaveBadge />)}
       <WaveControls track={mode === 'wave' ? current : undefined} slot={layoutSlot} />
@@ -372,18 +393,32 @@ function FullscreenLayout({ rootRef, close, closing, track, glow, start, onFavor
     aria-pressed={!!edit} onClick={edit ? endEdit : beginEdit} />
   return <Root ref={node => { fullRoot.current = node; if (rootRef) rootRef.current = node }} inert={closing || undefined}
     data-fullscreen-style={fullscreenStyle} data-background-source={appearance.fullscreenBackgroundSource}
+    data-lyrics-only={onlyLyrics || undefined}
+    data-lyrics-stage={showLyrics && !edit && (temporary || layoutLibrary.active === 'Lyrics') ?
+      mode === 'wave' ? 'wave' : 'player' : undefined}
     className={'full-layout ' + (preview ? 'full-preview-player' : 'full-player') + (closing ? ' full-player-closing' : '')}>
     {!followsCover && backdrop}
+    {!preview && <Scene full visible={!closing} />}
     <header className="full-header">
       {!preview && hasClassic && <ThemeSwitchButton />}
+      {!preview && !edit && <div className="full-lyrics-tools">
+        <IconButton icon={LyricsIcon} label={t('Текст песни')} aria-expanded={showLyrics} disabled={!current && !showLyrics} onClick={() => {
+          setQueueOpen(false)
+          setLyricsOnly(false)
+          setLyricsOpen(!showLyrics)
+        }} />
+        {showLyrics && <IconButton icon={onlyLyrics ? Image : ImageOff}
+          label={onlyLyrics ? lt('Показать обложку', 'Show artwork') : lt('Только текст песни', 'Lyrics only')}
+          aria-pressed={onlyLyrics} onClick={() => { setQueueOpen(false); setLyricsOnly(value => !value) }} />}
+      </div>}
       {nativeWave ? <div className="wave-full-actions">{editButton}<WaveBadge /><WaveControls track={current} /></div> : editButton}
       <IconButton id={preview ? undefined : 'exit-fullscreen'} icon={Minimize} label={t("Выйти из полноэкранного режима (Esc)")} onClick={close} />
     </header>
     {hasClassic && classicStage}
-    {edit ? <LayoutEditor initial={edit} reference={reference} appearance={appearance} finish={endEdit}>{controls}</LayoutEditor> :
-      positioned && <LayoutCanvas design={storedDesign} reference={reference} appearance={appearance}>{controls}</LayoutCanvas>}
+    {edit ? <LayoutEditor initial={edit} reference={reference} appearance={appearance} finish={endEdit} newLayout={temporary}>{controls}</LayoutEditor> :
+      positioned && <LayoutCanvas design={displayDesign} reference={reference} appearance={appearance}>{controls}</LayoutCanvas>}
     {followsCover && backdrop}
-    {hasClassic && <div className="full-footer full-classic-footer">
+    {hasClassic && !onlyLyrics && <div className="full-footer full-classic-footer">
       {queueButton}
       {!positioned && queuePanel}
     </div>}

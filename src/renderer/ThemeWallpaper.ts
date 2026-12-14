@@ -16,6 +16,7 @@ export function resolveWallpaper(custom: CustomTheme | undefined, light: boolean
     '--theme-photo-invert': photo?.invert ? '1' : '0',
     '--theme-photo-flip-x': photo?.flipX ? '-1' : '1',
     '--theme-photo-flip-y': photo?.flipY ? '-1' : '1',
+    '--theme-video-fit': photo?.fill === 'stretch' ? 'fill' : photo?.fill ?? 'cover',
     '--theme-photo-size': photo?.fill === 'stretch' ? '100% 100%' : photo?.fill ?? 'cover',
     '--theme-photo-scale': String((photo?.scale ?? 100) / 100),
     '--theme-photo-position': `${x}% ${y}%`,
@@ -109,7 +110,10 @@ export class ThemeWallpaper {
     element.setAttribute('aria-hidden', 'true')
     element.style.backgroundColor = bg
     if (photo?.url) {
-      const picture = wallpaper.cloneNode(true) as HTMLElement
+      const picture = wallpaper.cloneNode(false) as HTMLElement
+      const layer = document.createElement('span')
+      layer.className = 'theme-wallpaper-image'
+      picture.append(layer)
       picture.removeAttribute('id')
       for (const [name, value] of Object.entries(photo.styles)) picture.style.setProperty(name, value)
       picture.style.setProperty('--theme-photo-opacity', String(photo.opacity))

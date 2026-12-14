@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, AudioLines, ChevronLeft, ChevronRight, Play, RefreshCw, Shuffle } from 'lucide-react'
 import { locale, t } from '../renderer/language'
+import { displayTrack, useMetadata } from '../store/metadata'
 import { useRecommendations } from '../store/useRecommendations'
 import { canPlay, playback } from '../store/usePlayback'
 import { useLibrary } from '../store/useLibrary'
@@ -30,6 +31,7 @@ function chartDescription(source: ChartSource) {
 export function Recommendations({ library, actions, onViewAll, onBack }: {
   library: LibraryTrack[]; actions: TrackActions
 } & ({ onViewAll: () => void; onBack?: never } | { onBack: () => void; onViewAll?: never })) {
+  useMetadata(state => state.revision)
   const { result, loading, failed, load, hide } = useRecommendations()
   const viewport = useRef<HTMLDivElement>(null)
   const scrolling = useRef<CarouselScroll | undefined>(undefined)
@@ -38,8 +40,8 @@ export function Recommendations({ library, actions, onViewAll, onBack }: {
   const saved = new Map(library.map(track => [trackKey(track), track]))
   const tracks = (result?.tracks ?? []).map((track): LibraryTrack => {
     const known = saved.get(trackKey(track))
-    return known ? { ...known, artist: track.artist ?? known.artist, artwork: track.artwork ?? known.artwork } :
-      { ...track, searchOnly: track.providerId === 'soundcloud',
+    return known ??
+      { ...displayTrack(track), searchOnly: track.providerId === 'soundcloud',
       favorite: false, likedAt: null, likeOrder: null, missing: track.providerId === 'local', addedOrder: null, lastPlayed: null }
   })
   const playable = tracks.filter(canPlay)

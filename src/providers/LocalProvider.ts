@@ -36,12 +36,12 @@ async function fingerprintFile(file: OpenAudio, signal?: AbortSignal): Promise<s
   return hash.digest('hex')
 }
 
-async function readTags(path: string, identity: string, signal?: AbortSignal) {
+export async function readTags(path: string, identity: string, signal?: AbortSignal, lyricsOnly = false) {
   const file = await openLocalFile(path, identity)
   let tokenizer: AudioTokenizer | undefined
   try {
     tokenizer = new AudioTokenizer(file, path, signal)
-    return await parseFromTokenizer(tokenizer, { duration: true })
+    return await parseFromTokenizer(tokenizer, lyricsOnly ? { skipCovers: true } : { duration: true })
   } finally {
     if (tokenizer) await tokenizer.close()
     else await file.handle.close()
@@ -135,7 +135,9 @@ export class LocalProvider implements MusicProvider {
       metadata: { codec: format.codec ?? null, sampleRate: format.sampleRate ?? null,
         channels: format.numberOfChannels ?? null, year: common.year ?? null,
         genre: common.genre?.join(', ') || null, bpm: common.bpm ?? null, mood: common.mood ?? null, bitrate: format.bitrate ?? null,
-        ...(common.language ? { language: common.language } : {}), extension: extension.slice(1).toLowerCase() },
+        ...(common.language ? { language: common.language } : {}), ...(common.isrc?.[0] ? { isrc: common.isrc[0] } : {}),
+        ...(common.musicbrainz_recordingid ? { musicbrainzRecording: common.musicbrainz_recordingid } : {}),
+        extension: extension.slice(1).toLowerCase() },
     }
     this.library.save(track, path, artwork, { fingerprint, identity, mime })
     return { track, duplicate: selected?.fingerprint === fingerprint }

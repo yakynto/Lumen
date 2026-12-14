@@ -12,7 +12,8 @@ export interface WidgetSound {
   genre?: string
   tag_list?: string
   bpm?: number
-  publisher_metadata?: { artist: string }
+  description?: string
+  publisher_metadata?: { artist?: string; isrc?: string; album_title?: string; writer_composer?: string }
 }
 
 export interface WidgetPlaylistSound extends Omit<WidgetSound, 'duration' | 'user'> {
@@ -85,6 +86,7 @@ export function fromPlaylistSound(value: unknown): Track | null {
   return sound && { providerId: 'soundcloud', trackId: String(sound.id), title: sound.title,
     artist: sound.publisher_metadata?.artist ?? sound.user?.username ?? null, album: null, durationMs: sound.duration,
     artwork: sound.artwork_url, metadata: { permalink: sound.permalink_url,
+      ...(sound.publisher_metadata?.artist && sound.user?.username ? { uploader: sound.user.username } : {}),
       ...soundCloudMusicMetadata(value as Record<string, unknown>) } }
 }
 
@@ -94,13 +96,17 @@ export function soundCloudMusicFields(raw: Record<string, unknown>): Partial<Wid
   if (typeof raw.tag_list === 'string' && raw.tag_list.trim()) result.tag_list = raw.tag_list.trim().slice(0, 2048)
   const bpm = typeof raw.bpm === 'number' || typeof raw.bpm === 'string' ? Number(raw.bpm) : NaN
   if (bpm >= 40 && bpm <= 250) result.bpm = bpm
-  const artist = (raw.publisher_metadata as { artist?: unknown } | null)?.artist
-  if (typeof artist === 'string' && artist.trim() && artist.length <= 512) result.publisher_metadata = { artist: artist.trim() }
+  if (typeof raw.description === 'string' && raw.description.trim()) result.description = raw.description.trim().slice(0, 2048)
+  const publisher = raw.publisher_metadata as Record<string, unknown> | null
+  for (const key of ['artist', 'isrc', 'album_title', 'writer_composer'] as const) {
+    const text = displayText(publisher?.[key], key === 'isrc' ? 20 : 512)
+    if (text) (result.publisher_metadata ??= {})[key] = text
+  }
   return result
 }
 
 export function soundCloudMusicMetadata(raw: Record<string, unknown>): Track['metadata'] {
-  const { genre, tag_list, bpm, publisher_metadata } = soundCloudMusicFields(raw)
+  const { genre, tag_list, bpm, description, publisher_metadata } = soundCloudMusicFields(raw)
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
   const playCount = count(raw.playback_count)
   const likeCount = count(raw.likes_count) ?? count(raw.favoritings_count)
@@ -108,7 +114,11 @@ export function soundCloudMusicMetadata(raw: Record<string, unknown>): Track['me
   const language = [raw.language, publisher?.language].find(value =>
     typeof value === 'string' && value.trim() && value.length <= 64)
   return { ...(genre ? { genre } : {}), ...(tag_list ? { tags: tag_list } : {}), ...(bpm ? { bpm } : {}),
-    ...(publisher_metadata ? { artistCredit: publisher_metadata.artist } : {}),
+    ...(publisher_metadata?.artist ? { artistCredit: publisher_metadata.artist } : {}),
+    ...(description ? { description } : {}),
+    ...(publisher_metadata?.isrc ? { isrc: publisher_metadata.isrc } : {}),
+    ...(publisher_metadata?.album_title ? { albumTitle: publisher_metadata.album_title } : {}),
+    ...(publisher_metadata?.writer_composer ? { writer: publisher_metadata.writer_composer } : {}),
     ...(typeof language === 'string' ? { language: language.trim() } : {}),
     ...(playCount !== null ? { playCount } : {}), ...(likeCount !== null ? { likeCount } : {}),
     ...((raw.policy === 'SNIP' || raw.policy === 'BLOCK' || raw.access === 'blocked' || raw.access === 'preview' ||

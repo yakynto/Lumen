@@ -16,12 +16,12 @@ const names: Record<LayoutPart, [string, string]> = {
   shuffle: ['Перемешивание', 'Shuffle'], repeat: ['Повтор', 'Repeat'], volume: ['Громкость', 'Volume'], speed: ['Скорость', 'Speed'],
   queue: ['Очередь', 'Queue'], logo: ['Логотип Lumen', 'Lumen logo'], 'wave-badge': ['Метка Lumen Wave', 'Lumen Wave badge'],
   'wave-dislike': ['Дизлайк Wave', 'Wave dislike'], 'wave-rebuild': ['Перестроить очередь Wave', 'Rebuild Wave queue'],
-  'wave-settings': ['Настройки Wave', 'Wave settings'],
+  'wave-settings': ['Настройки Wave', 'Wave settings'], lyrics: ['Текст песни', 'Lyrics panel'],
 }
 const nameOf = (id: LayoutPart) => lt(...names[id])
 const keys = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as const
-const isText = (part: LayoutPart) => ['title', 'artist', 'elapsed', 'duration', 'speed', 'queue', 'wave-badge'].includes(part)
-const hasIcon = (part: LayoutPart) => !['cover', 'title', 'artist', 'progress', 'elapsed', 'duration', 'speed'].includes(part)
+const isText = (part: LayoutPart) => ['title', 'artist', 'elapsed', 'duration', 'speed', 'queue', 'wave-badge', 'lyrics'].includes(part)
+const hasIcon = (part: LayoutPart) => !['cover', 'title', 'artist', 'progress', 'elapsed', 'duration', 'speed', 'lyrics'].includes(part)
 
 interface History { past: LayoutDesign[]; present: LayoutDesign; future: LayoutDesign[] }
 interface Gesture {
@@ -36,11 +36,11 @@ interface Gesture {
   next: LayoutDesign
 }
 
-export function LayoutEditor({ initial, reference, appearance, finish, children }: {
-  initial: LayoutDesign; reference?: ClassicReference | undefined; appearance: FullscreenAppearance; finish: () => void; children: ReactNode
+export function LayoutEditor({ initial, reference, appearance, finish, children, newLayout = false }: {
+  initial: LayoutDesign; reference?: ClassicReference | undefined; appearance: FullscreenAppearance; finish: () => void; children: ReactNode; newLayout?: boolean
 }) {
   const { active, layouts } = useFullscreenLayouts()
-  const current = layouts.find(layout => layout.id === active)
+  const current = newLayout ? undefined : layouts.find(layout => layout.id === active)
   const [history, setHistory] = useState<History>(() => ({ past: [], present: initial, future: [] }))
   const draft = history.present
   const [selection, select] = useState<LayoutPart[]>([])
@@ -306,6 +306,7 @@ export function LayoutEditor({ initial, reference, appearance, finish, children 
             ['width', lt('Ширина, %', 'Width, %')], ['height', lt('Высота, %', 'Height, %')],
             ['scale', lt('Масштаб, %', 'Scale, %')], ['opacity', lt('Непрозрачность, %', 'Opacity, %')],
             ...(isText(primary) ? [['fontSize', lt('Шрифт, px', 'Font, px')], ['weight', lt('Жирность', 'Font weight')]] as const : []),
+            ...(primary === 'lyrics' ? [['lineHeight', lt('Межстрочное расстояние', 'Line spacing')]] as const : []),
             ...(primary === 'cover' ? [['radius', lt('Скругление, px', 'Radius, px')]] as const : []),
             ...(primary === 'progress' ? [['thickness', lt('Толщина, px', 'Thickness, px')]] as const : []),
             ...(hasIcon(primary) ? [['iconSize', lt('Иконка, px', 'Icon, px')]] as const : []),
@@ -323,7 +324,7 @@ export function LayoutEditor({ initial, reference, appearance, finish, children 
               }} />
           </label>)}
         </div>
-        <label className="layout-field">{lt('Цвет', 'Color')}
+        <label className="layout-field">{primary === 'lyrics' ? lt('Цвет активной строки', 'Active line color') : lt('Цвет', 'Color')}
           <select className="select" value={item.color.startsWith('#') ? 'custom' : item.color}
             onChange={event => property({ color: event.currentTarget.value === 'custom' ? '#ffffff' : event.currentTarget.value })}>
             <option value="auto">{lt('Автоматический', 'Automatic')}</option>
@@ -333,6 +334,18 @@ export function LayoutEditor({ initial, reference, appearance, finish, children 
         </label>
         {item.color.startsWith('#') && <input type="color" aria-label={lt('Пользовательский цвет', 'Custom color')}
           value={item.color} onChange={event => property({ color: event.currentTarget.value })} />}
+        {primary === 'lyrics' && <>
+          <label className="layout-field">{lt('Выравнивание', 'Alignment')}
+            <select className="select" value={item.alignment ?? 'start'} onChange={event => {
+              const alignment = event.currentTarget.value as NonNullable<LayoutItem['alignment']>
+              property({ alignment })
+            }}><option value="start">{lt('Слева', 'Left')}</option><option value="center">{lt('По центру', 'Center')}</option>
+              <option value="end">{lt('Справа', 'Right')}</option></select></label>
+          <label className="layout-field">{lt('Цвет остальных строк', 'Inactive line color')}
+            <input type="color" value={!item.inactiveColor || item.inactiveColor === 'auto' ? '#a0a0a0' : item.inactiveColor}
+              onChange={event => property({ inactiveColor: event.currentTarget.value })} /></label>
+          <button type="button" className="button" onClick={() => property({ inactiveColor: 'auto' })}>{lt('Цвет строк из темы', 'Use theme line color')}</button>
+        </>}
         <label><input type="checkbox" checked={!item.hidden} onChange={event => property({ hidden: !event.currentTarget.checked })} />
           {lt('Видимый элемент', 'Visible element')}</label>
         <label><input type="checkbox" checked={item.locked} onChange={event => property({ locked: event.currentTarget.checked })} />

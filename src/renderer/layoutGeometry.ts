@@ -9,6 +9,7 @@ const classic: Record<LayoutPart, Frame> = {
   shuffle: [37, 91, 4, 6], previous: [43, 91, 4, 6], play: [50, 91, 6, 9], next: [57, 91, 4, 6], repeat: [63, 91, 4, 6],
   volume: [49, 97, 16, 5], speed: [61, 97, 4, 5], queue: [92, 96, 12, 6], logo: [4, 4, 4, 6],
   'wave-badge': [67, 5, 10, 5], 'wave-dislike': [75, 5, 4, 5], 'wave-rebuild': [81, 5, 4, 5], 'wave-settings': [87, 5, 4, 5],
+  lyrics: [73, 52, 48, 76],
 }
 const horizontal: Partial<Record<LayoutPart, Frame>> = {
   cover: [27, 49, 45, 80], title: [73, 34, 39, 10], artist: [73, 44, 37, 6], favorite: [88, 52, 4, 6],
@@ -37,10 +38,10 @@ const waveOffset: Partial<Record<LayoutPart, number>> = {
 }
 
 export function resolvedItem(design: LayoutDesign, id: LayoutPart) {
-  const variant = { Classic: classic, Horizontal: horizontal, Cinematic: cinematic, Minimal: minimal }[design.base]
+  const variant = { Classic: classic, Horizontal: horizontal, Cinematic: cinematic, Minimal: minimal, Lyrics: classic }[design.base]
   const [x, y, width, height] = variant[id] ?? classic[id]
   const overrides = design.items[id]
-  return { x, y, width, height, opacity: 100, scale: 100, hidden: design.base === 'Minimal' && !minimalVisible.has(id),
+  return { x, y, width, height, opacity: 100, scale: 100, hidden: id === 'lyrics' ? design.base !== 'Lyrics' : design.base === 'Minimal' && !minimalVisible.has(id),
     color: 'auto', locked: false, ...overrides, autoWidth: overrides?.width === undefined, autoHeight: overrides?.height === undefined,
     autoX: overrides?.x === undefined, autoY: overrides?.y === undefined }
 }
@@ -63,7 +64,7 @@ export function percentGrid(value: number, span: number, step: number, min = -In
   const last = Math.floor(max * cells + 1e-8)
   return first <= last ? clamp(Math.round(value * cells), first, last) / cells : clamp(value, min, max)
 }
-const text = new Set<LayoutPart>(['title', 'artist', 'elapsed', 'duration'])
+const text = new Set<LayoutPart>(['title', 'artist', 'elapsed', 'duration', 'lyrics'])
 export function itemZoom(id: LayoutPart, item: LayoutItem, appearance: FullscreenAppearance) {
   const group = id === 'cover' ? appearance.fullscreenCover : id === 'progress' || id === 'elapsed' || id === 'duration' ? 100 :
     text.has(id) ? appearance.fullscreenText : appearance.fullscreenControls
@@ -76,7 +77,7 @@ export function itemWidthZoom(id: LayoutPart, item: LayoutItem, appearance: Full
 
 export function withBuiltinLayout(design: LayoutDesign, appearance: FullscreenAppearance, area: LayoutArea | undefined): LayoutDesign {
   if (!design.adaptive || design.base === 'Classic' || !area) return design
-  const frames = builtinLayoutFrames(design.base, area, appearance)
+  const frames = builtinLayoutFrames(design.base, area, appearance, design.presetVersion ?? 1)
   const items = { ...design.items }
   for (const id of layoutParts) {
     const frame = frames[id]

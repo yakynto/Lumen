@@ -19,7 +19,7 @@ let previewTheme: CustomTheme | null = null
 let pendingTheme: { theme: string } | undefined
 let committed = defaults
 let liveOverlay: OverlaySettings | undefined
-type InstantKey = 'panel' | 'collapsed' | 'playbackRate'
+type InstantKey = 'effects' | 'panel' | 'collapsed' | 'playbackRate'
 const instantDraft: Partial<Pick<AppSettings, InstantKey>> = {}
 const instantWrites = new Map<InstantKey, Promise<void>>()
 
@@ -63,6 +63,7 @@ export function changeCustomThemes(operation: () => Promise<CustomThemeUpdate>):
 }
 
 function save(patch: SettingsPatch | 'reset' | 'reset-overlay'): Promise<void> {
+  if (typeof patch === 'string' || patch.theme) flushEffects()
   const request = typeof patch === 'object' && patch.theme ? { theme: patch.theme } : undefined
   if (request) {
     pendingTheme = request
@@ -99,6 +100,30 @@ function instantPreference<K extends InstantKey>(key: K, value: AppSettings[K]) 
     usePreferences.setState({ [key]: committed[key] })
   })
 }
+
+let effectsTimer: ReturnType<typeof setTimeout> | undefined
+export function flushEffects() {
+  clearTimeout(effectsTimer)
+  const effects = instantDraft.effects
+  if (!effects || instantWrites.has('effects')) return
+  const write = save({ effects })
+  instantWrites.set('effects', write)
+  void write.catch(() => window.dispatchEvent(new Event('lumen-effects-error'))).finally(() => {
+    instantWrites.delete('effects')
+    if (instantDraft.effects !== effects) { flushEffects(); return }
+    delete instantDraft.effects
+    usePreferences.setState({ effects: committed.effects })
+  })
+}
+
+export function changeEffects(effects: AppSettings['effects'], continuous = false) {
+  instantDraft.effects = effects
+  usePreferences.setState({ effects })
+  clearTimeout(effectsTimer)
+  if (continuous) effectsTimer = setTimeout(flushEffects, 160)
+  else flushEffects()
+}
+window.addEventListener('pagehide', flushEffects)
 
 export const usePreferences = create<Preferences>(() => ({
   ...defaults, save, customThemes: [],

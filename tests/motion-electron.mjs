@@ -122,8 +122,19 @@ app.once('browser-window-created', (_event, win) => {
       await wait(innerTop + ' === 8')
       await delay(100)
       assert.equal(await read(innerTop), 8)
-      await wheel(120, 179)
-      await wait(innerTop + ' >= 128')
+      for (const html of ['<input type="range" value="35">', '<select><option>A</option><option>B</option></select>']) {
+        await read(`document.querySelector('#wheel-inner > div').innerHTML = '${html}'`)
+        await read(innerTop + ' = 0')
+        const control = "document.querySelector('#wheel-inner > div > *')"
+        const value = await read(control + '.value')
+        const rect = await read(control + '.getBoundingClientRect().toJSON()')
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel',
+          x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2), deltaX: 0, deltaY: 120 })
+        await wait(innerTop + ' > 0 && ' + innerTop + ' < 110')
+        await wait(innerTop + ' >= 115')
+        assert.equal(await read(control + '.value'), value)
+        await delay(400)
+      }
       await choose('performance')
       await stored('performance')
       await read(innerTop + ' = 20')

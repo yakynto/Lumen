@@ -1,3 +1,5 @@
+import { videoWallpaper } from './VideoWallpaper'
+import { motion } from './MotionController'
 import { ThemeManager } from '../themes/ThemeManager'
 import { defaultThemeId } from '../themes/ThemeRegistry'
 import { rgbLuminance } from '../themes/photoPalette'
@@ -47,8 +49,8 @@ function appearance(preference: Parameters<typeof ThemeManager.resolve>[0], prev
   palette['--theme-placeholder-current'] = bundledDefault ? '50%' : '0%'
   palette['--theme-placeholder-muted'] = bundledDefault ? '0%' : '100%'
   const wallpaper = resolveWallpaper(custom, definition.scheme === 'light')
-  const key = JSON.stringify([definition.id, definition.scheme, palette, wallpaper])
-  return { definition, palette, wallpaper, surfaces, key, custom: Boolean(custom) }
+  const key = JSON.stringify([definition.id, definition.scheme, palette, wallpaper, custom?.video])
+  return { definition, palette, wallpaper, surfaces, key, custom: Boolean(custom), source: custom }
 }
 
 const textSurfaces = [
@@ -94,10 +96,23 @@ class ThemeTransition {
   private sentCaption?: string
   private sendingCaption = false
 
-  apply(root: HTMLElement, preference: Parameters<typeof ThemeManager.resolve>[0], timing: Timing, preview?: CustomTheme | null) {
+  apply(root: HTMLElement, preference: Parameters<typeof ThemeManager.resolve>[0], timing: Timing, preview?: CustomTheme | null, sample = false) {
     const target = appearance(preference, preview)
-    if (this.key === target.key && (!this.changing || timing.duration > 0)) return
-    this.key = target.key
+    const source = target.source
+    const media = source?.photo.enabled && target.wallpaper.url ? source.video : undefined
+    if (!sample) {
+      videoWallpaper.configure(media, !!preview, media?.dynamic && source && source.colors?.mode !== 'manual' ? color => {
+        if (this.changing || this.key !== target.key) return
+        const { palette: _palette, ...frame } = source
+        const inverse = '#' + (0xffffff ^ parseInt(color.slice(1), 16)).toString(16).padStart(6, '0')
+        // Hold the original lightness so cuts cannot flip the interface between light and dark.
+        const next = { ...frame, dominant: color, inverted: { dominant: inverse, lightness: source.inverted?.lightness ?? 50 } }
+        const timing = motion.themeTiming()
+        if (timing.duration) this.apply(root, preference, { ...timing, duration: Math.min(1600, timing.duration * 4) }, next, true)
+      } : undefined)
+    }
+    if (!sample && this.key === target.key && (!this.changing || timing.duration > 0)) return
+    if (!sample) this.key = target.key
     const revision = ++this.revision
     cancelAnimationFrame(this.frame)
     this.changing = true
@@ -139,6 +154,7 @@ class ThemeTransition {
       const effect = new KeyframeEffect(null, [], { ...timing, fill: 'both' })
       const clock = new Animation(effect, null)
       let startedAt: number | undefined
+      let lastPaint = -Infinity
       const tick = (now: number) => {
         startedAt ??= now
         const elapsed = now - startedAt
@@ -146,6 +162,12 @@ class ThemeTransition {
           commit()
           return
         }
+        // Slow background color changes need fewer style invalidations than a user-triggered theme switch.
+        if (sample && now - lastPaint < 50) {
+          this.frame = requestAnimationFrame(tick)
+          return
+        }
+        lastPaint = now
         clock.currentTime = elapsed
         const progress = effect.getComputedTiming().progress!
         const palette = { ...from }
@@ -182,6 +204,7 @@ class ThemeTransition {
     }
     this.displayed = palette
     this.halo = halo
+    if (!/^#[a-f0-9]{6}$/i.test(palette['--text']!)) return
     this.caption = palette['--text']!
     this.sendCaption()
   }

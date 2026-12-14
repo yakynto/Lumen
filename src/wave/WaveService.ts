@@ -1,3 +1,4 @@
+import { compositionKey } from '../recommendations/recordings'
 import { randomUUID } from 'node:crypto'
 import type { LibraryTrack } from '../types/library'
 import { defaultWaveSettings, waveGenres, waveQueueSize, type WaveBatch, type WaveRequest, type WaveSettings } from '../types/wave'
@@ -16,6 +17,7 @@ class WaveSession {
   private readonly controller = new AbortController()
   private readonly candidates: WaveCandidates
   private readonly checks = new Map<string, { ok: boolean; expires: number }>()
+  private originals = new Map<string, LibraryTrack>()
   private snapshot: { tracks: LibraryTrack[]; profile: WaveProfile; evidence: WaveEvidence[]; revision: number; expires: number } | undefined
   private readonly known = new Map<string, WaveChoice>()
   private readonly mix = new WaveMix()
@@ -50,13 +52,15 @@ class WaveSession {
     signal.throwIfAborted()
     if (!this.snapshot || this.snapshot.expires <= now) {
       const { tracks, historyEnabled } = this.sources.library()
-      this.snapshot = { tracks, profile: this.profiles.build(tracks, historyEnabled, now, this.feedback.resetAt),
+      this.snapshot = { tracks, profile: this.profiles.build(this.sources.refine ? tracks.map(this.sources.refine) : tracks, historyEnabled, now, this.feedback.resetAt),
         evidence: this.feedback.evidence(historyEnabled), revision: -1, expires: now + 15_000 }
     }
     const snapshot = this.snapshot
     if (snapshot.revision !== this.candidates.revision) {
       snapshot.revision = this.candidates.revision
       const candidates = this.candidates.collect(snapshot.tracks, snapshot.profile)
+      this.originals = new Map(candidates)
+      if (this.sources.refine) for (const [id, track] of candidates) candidates.set(id, this.sources.refine(track))
       const evidenceTracks = new Map(snapshot.tracks.map(track => [trackKey(track), track]))
       for (const [id, track] of candidates) evidenceTracks.set(id, track)
       const adjust = adaptiveScore(snapshot.evidence, evidenceTracks, now, request.recent, settings.timeOfDay)
@@ -87,7 +91,13 @@ class WaveSession {
     const queue = waveQueue({ ...request, upcoming }, this.known, now, settings.diversity)
     const disliked = this.feedback.dislikes()
     const previous = new Set(request.rotate ? request.upcoming.map(trackKey) : [])
-    const score = (choice: WaveChoice) => queue.score(choice) - (previous.has(choice.id) ? 0.32 : 0) +
+    const compositions = [...request.recent.slice(-4).map(play => play.track), ...(request.current ? [request.current] : []),
+      ...upcoming].flatMap(key => {
+      const item = this.known.get(trackKey(key))
+      return item ? [compositionKey(item.track)] : []
+    })
+    const score = (choice: WaveChoice) => queue.score(choice) -
+      (compositions.slice(-4).includes(compositionKey(choice.track)) ? 0.38 : 0) - (previous.has(choice.id) ? 0.32 : 0) +
       (settings.familiarity === 'favorites' && choice.track.favorite ? 0.15 : 0)
     const eligible = this.ranked.filter(choice => (settings.familiarity !== 'similar' || choice.category === 'similar') &&
       !disliked.ids.has(choice.id) && !disliked.recordings.has(choice.recording) &&
@@ -127,7 +137,8 @@ class WaveSession {
       queue.add(best)
       mix.add(best.category)
       this.mix.offered(best.id, best.category)
-      result.push(best.track)
+      compositions.push(compositionKey(best.track))
+      result.push(this.originals.get(best.id) ?? best.track)
     }
     signal.throwIfAborted()
     if (snapshot !== this.snapshot) return emptyBatch
@@ -165,7 +176,7 @@ export class WaveService {
 
   preferences() {
     const { tracks, historyEnabled } = this.sources.library()
-    const profile = this.profiles.build(tracks, historyEnabled, Date.now(), this.feedback.resetAt)
+    const profile = this.profiles.build(this.sources.refine ? tracks.map(this.sources.refine) : tracks, historyEnabled, Date.now(), this.feedback.resetAt)
     const genres = topAffinity(profile.genres, 6).map(([name]) => name)
     const artists = topAffinity(profile.artists, 5).map(([, item]) => item.name)
     const catalogGenres = new Map(tracks.filter(track => typeof track.metadata.genre === 'string').map(track => [track.metadata.genre, track]))

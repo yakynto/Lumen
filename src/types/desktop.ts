@@ -1,6 +1,10 @@
+import type { Preset } from './effects'
 import type { ProviderInfo } from '../core/providers'
 import type { BatchImportResult, DropEvent, ImportProgress, LibraryAction, LibrarySnapshot } from './library'
+import type { MetadataDetails, MetadataEdit, MetadataLabel, MetadataProgress } from './metadata'
 import type { TrackKey } from './track'
+import type { LyricsImportResult, LyricsLookupOptions, LyricsResult, LyricsSourceStatus } from './lyrics'
+import type { LyricsRecognitionAPI } from './lyricsRecognition'
 import type { WidgetSound } from '../providers/soundcloud/metadata'
 import type { SearchRequest, SearchResult } from './search'
 import type { AppSettings, SettingsPatch } from './settings'
@@ -15,6 +19,18 @@ import type { LikesImportProgress, LikesImportRequest, LikesImportResult, Playli
 
 export const channels = {
   windowVisibility: 'lumen:window-visibility',
+  lyricsLookup: 'lumen:lyrics-lookup', lyricsImport: 'lumen:lyrics-import', lyricsOffset: 'lumen:lyrics-offset',
+  lyricsClearCache: 'lumen:lyrics-clear-cache',
+  lyricsSelect: 'lumen:lyrics-select', lyricsEdit: 'lumen:lyrics-edit', lyricsStatuses: 'lumen:lyrics-statuses',
+  lyricsOpenSource: 'lumen:lyrics-open-source',
+  metadataDetails: 'lumen:metadata-details', metadataCheck: 'lumen:metadata-check',
+  metadataEdit: 'lumen:metadata-edit', metadataLabels: 'lumen:metadata-labels', metadataChanged: 'lumen:metadata-changed',
+  metadataBatch: 'lumen:metadata-batch', metadataClear: 'lumen:metadata-clear',
+  lyricsFocus: 'lumen:lyrics-focus',
+  recognitionState: 'lumen:recognition-state', recognitionChanged: 'lumen:recognition-changed',
+  recognitionConfigure: 'lumen:recognition-configure', recognitionAsset: 'lumen:recognition-asset',
+  recognitionCancelDownload: 'lumen:recognition-cancel-download', recognitionStart: 'lumen:recognition-start',
+  recognitionCancel: 'lumen:recognition-cancel', recognitionSave: 'lumen:recognition-save',
   startWave: 'lumen:start-wave', fillWave: 'lumen:fill-wave', stopWave: 'lumen:stop-wave',
   waveDisliked: 'lumen:wave-disliked', waveDislike: 'lumen:wave-dislike', resetWaveProfile: 'lumen:reset-wave-profile',
   waveChanged: 'lumen:wave-changed',
@@ -22,9 +38,11 @@ export const channels = {
   statistics: 'lumen:statistics', recordListening: 'lumen:record-listening', resetStatistics: 'lumen:reset-statistics',
   flushListening: 'lumen:flush-listening', listeningFlushed: 'lumen:listening-flushed',
   previewCaptionColor: 'lumen:preview-caption-color',
+  stageThemeChunk: 'lumen:stage-theme-chunk', readThemeAnimation: 'lumen:read-theme-animation', discardThemeMedia: 'lumen:discard-theme-media',
   customThemes: 'lumen:custom-themes', stageThemeImage: 'lumen:stage-theme-image', saveCustomTheme: 'lumen:save-custom-theme',
   duplicateCustomTheme: 'lumen:duplicate-custom-theme', deleteCustomTheme: 'lumen:delete-custom-theme',
   importCustomTheme: 'lumen:import-custom-theme', exportCustomTheme: 'lumen:export-custom-theme',
+  importEffects: 'lumen:import-effects', exportEffects: 'lumen:export-effects',
   importFullscreenLayout: 'lumen:import-fullscreen-layout', exportFullscreenLayout: 'lumen:export-fullscreen-layout',
   status: 'lumen:status', importFile: 'lumen:import-file', library: 'lumen:library',
   updateLibrary: 'lumen:update-library', importFiles: 'lumen:import-files',
@@ -70,6 +88,23 @@ export type ImportResult =
 
 export interface DesktopAPI {
   overlay: OverlayDesktopAPI
+  lyricsRecognition: LyricsRecognitionAPI
+  lookupLyrics(track: TrackKey, durationMs: number | null, retry: boolean, options?: LyricsLookupOptions): Promise<LyricsResult>
+  clearLyricsCache(): Promise<void>
+  importLyrics(track: TrackKey): Promise<LyricsImportResult>
+  setLyricsOffset(track: TrackKey, offsetMs: number, variant?: string): Promise<void>
+  selectLyrics(track: TrackKey, variant: string | null): Promise<LyricsResult>
+  saveLyricsEdit(track: TrackKey, format: 'txt' | 'lrc', content: string): Promise<LyricsImportResult>
+  lyricsStatuses(): Promise<LyricsSourceStatus[]>
+  openLyricsSource(track: TrackKey, variant: string): Promise<void>
+  metadataDetails(track: TrackKey): Promise<MetadataDetails>
+  metadataCheck(track: TrackKey): Promise<MetadataDetails>
+  metadataEdit(track: TrackKey, edit: MetadataEdit): Promise<MetadataDetails>
+  metadataLabels(): Promise<MetadataLabel[]>
+  metadataBatch(action: 'start' | 'stop' | 'status'): Promise<MetadataProgress>
+  metadataClear(): Promise<void>
+  onMetadataChanged(listener: (label: MetadataLabel | null) => void): () => void
+  focusLyrics(track: TrackKey | null): Promise<void>
   onWindowVisibility(listener: (visible: boolean) => void): () => void
   startWave(session: number, seed?: WaveSeed): Promise<void>
   fillWave(request: WaveRequest): Promise<WaveBatch>
@@ -86,11 +121,16 @@ export interface DesktopAPI {
   onFlushListening(listener: () => Promise<void>): void
   previewCaptionColor(color: string | null): Promise<void>
   customThemes(): Promise<CustomTheme[]>
+  stageThemeChunk(offset: number, bytes: Uint8Array, last: boolean): Promise<import('./themeMedia').ThemeMedia | null>
+  readThemeAnimation(hash: string): Promise<Uint8Array>
+  discardThemeMedia(hash: string): Promise<void>
   stageThemeImage(bytes: Uint8Array, pixels: Uint8Array): Promise<ThemeImage>
   saveCustomTheme(id: string | null, draft: CustomThemeDraft): Promise<CustomThemeUpdate>
   duplicateCustomTheme(id: string, name: string): Promise<CustomThemeUpdate>
-  importCustomTheme(): Promise<CustomThemeUpdate | null>
+  importCustomTheme(): Promise<CustomThemeUpdate | { pending: CustomThemeDraft } | null>
   exportCustomTheme(id: string): Promise<boolean>
+  importEffects(): Promise<Preset | null>
+  exportEffects(preset: Preset): Promise<boolean>
   importFullscreenLayout(): Promise<Omit<NamedLayout, 'id'> | null>
   exportFullscreenLayout(layout: Omit<NamedLayout, 'id'>): Promise<boolean>
   deleteCustomTheme(id: string): Promise<CustomThemeUpdate>

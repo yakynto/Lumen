@@ -1417,6 +1417,13 @@ app.once('browser-window-created', (_event, win) => {
       await read("document.querySelector('.local-toolbar button[aria-pressed]').click()")
       for (const title of ['Codec mp3', 'Codec webm']) await click(`input[aria-label="Выбрать трек · ${title}"]`)
       assert.equal(await read("document.querySelectorAll('.track-select-check:checked').length"), 2)
+      await click('.local-toolbar .favorite-view-switch button:last-child')
+      await wait("document.querySelectorAll('.favorites-grid .search-track-row.is-checked').length === 2")
+      await read("const group = document.querySelector('.local-toolbar select:last-of-type'); group.value = 'artist'; group.dispatchEvent(new Event('change', { bubbles: true }))")
+      await wait("!!document.querySelector('.favorites-grid .group-title')")
+      await click('.local-toolbar .favorite-view-switch button:first-child')
+      await wait("document.querySelectorAll('.track-select-check:checked').length === 2")
+      console.log('PASS - Local list/grid switch preserves selection and grouping')
       const bulkRemove = ".favorite-selection-bar button"
       await read(`Array.from(document.querySelectorAll('${bulkRemove}')).find(button => button.textContent === 'Удалить выбранные треки').click()`)
       await wait("!document.querySelector('.track-select-check') && !document.querySelector('.track-identity[title=\"Codec mp3\"]')")

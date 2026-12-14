@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PlaybackEngine, currentTrack } from '../src/playback/PlaybackEngine'
+import { PlaybackEngine, currentTrack, queueNavigation } from '../src/playback/PlaybackEngine'
 import type { PlaybackAdapter, PlaybackEvent } from '../src/playback/PlaybackAdapter'
 import { saveSession, restoreSession } from '../src/playback/session'
 import type { Track } from '../src/types/track'
@@ -89,6 +89,29 @@ function setup() {
 }
 
 describe('PlaybackEngine', () => {
+  it('keeps the confirmed media position distinct from a requested seek and resets it on repeat and track changes', async () => {
+    const { engine, first, second } = setup()
+    await engine.play(a, [a, b])
+    first.emit({ type: 'time', position: 1000, duration: 10_000 })
+    await engine.seek(4000)
+    expect(engine.state()).toMatchObject({ position: 4000, mediaPosition: 1000 })
+    first.emit({ type: 'time', position: 4000, duration: 10_000, discontinuity: true })
+    first.emit({ type: 'buffering' })
+    expect(engine.state()).toMatchObject({ phase: 'Buffering', mediaPosition: 4000 })
+    await engine.pause()
+    expect(engine.state()).toMatchObject({ phase: 'Paused', mediaPosition: 4000 })
+    await engine.resume()
+    engine.toggleRepeat()
+    first.emit({ type: 'ended' })
+    expect(engine.state()).toMatchObject({ position: 0, mediaPosition: null })
+    await tick()
+    first.emit({ type: 'time', position: 150, duration: 10_000 })
+    expect(engine.state().mediaPosition).toBe(150)
+    await engine.step(1)
+    expect(engine.state().mediaPosition).toBeNull()
+    second.emit({ type: 'time', position: 25, duration: 10_000 })
+    expect(engine.state().mediaPosition).toBe(25)
+  })
   it('resumes when the previous pause acknowledgement arrives after the new request', async () => {
     const { engine, first } = setup()
     await engine.play(a)
@@ -189,26 +212,91 @@ describe('PlaybackEngine', () => {
     expect(engine.state().queue.map(entry => entry.id)).toEqual(ids)
   })
 
-  it('advances across providers, ends at the boundary, repeats one and wraps all in both directions', async () => {
+  it('wraps across providers by default and respects repeat one only on natural completion', async () => {
     const { engine, first, second } = setup()
     await engine.play(a, [a,b])
     first.emit({ type: 'ended' })
     await tick()
     expect(currentTrack(engine.state())).toEqual(b)
     second.emit({ type: 'ended' })
-    expect(engine.state().phase).toBe('Ended')
+    await tick()
+    expect(currentTrack(engine.state())).toEqual(a)
+    await engine.step(-1)
+    expect(currentTrack(engine.state())).toEqual(b)
     engine.toggleRepeat()
-    await engine.resume()
     second.emit({ type: 'ended' })
     await tick()
     expect(engine.state().phase).toBe('Playing')
     expect(currentTrack(engine.state())).toEqual(b)
+    await engine.step(1)
+    expect(currentTrack(engine.state())).toEqual(a)
+    await engine.step(-1)
     engine.toggleRepeat()
     second.emit({ type: 'ended' })
     await tick()
     expect(currentTrack(engine.state())).toEqual(a)
     await engine.step(-1)
     expect(currentTrack(engine.state())).toEqual(b)
+  })
+
+  it('ignores empty navigation and loops a single occurrence without replacing the queue', async () => {
+    const { engine, first } = setup()
+    expect(queueNavigation(engine.state())).toMatchObject({ canPrevious: false, canNext: false })
+    await engine.step(1)
+    await engine.step(-1)
+    expect(first.sessions).toHaveLength(0)
+    await engine.play(a, [a])
+    engine.toggleShuffle()
+    const queue = engine.state().queue
+    expect(queueNavigation(engine.state())).toMatchObject({ canPrevious: true, canNext: true })
+    first.emit({ type: 'ended' })
+    await tick()
+    await engine.step(1)
+    await engine.step(-1)
+    expect(first.sessions).toHaveLength(4)
+    expect(engine.state().queue).toBe(queue)
+  })
+
+  it('restarts above three seconds before wrapping backwards', async () => {
+    const { engine, first } = setup()
+    await engine.play(a, [a, b])
+    first.emit({ type: 'time', position: 3001, duration: 10000 })
+    await engine.step(-1)
+    expect(engine.state().position).toBe(0)
+    expect(currentTrack(engine.state())).toEqual(a)
+    first.emit({ type: 'time', position: 3000, duration: 10000 })
+    await engine.step(-1)
+    expect(currentTrack(engine.state())).toEqual(b)
+  })
+
+  it.each([[a,b], [a,b,c,d], [a,b,b], [a,a]])('cycles shuffled entries without losing ranks or repeating a distinct recording', async (...tracks) => {
+    const { engine } = setup()
+    await engine.play(a, tracks)
+    const original = engine.state().queue
+    engine.toggleShuffle()
+    for (let cycle = 0; cycle < 3; cycle++) {
+      const order = engine.state().queue
+      await engine.start(order.at(-1)!.id)
+      const last = currentTrack(engine.state())
+      await engine.step(1)
+      expect(engine.state().active).toBe(engine.state().queue[0]!.id)
+      if (tracks.includes(b)) expect(currentTrack(engine.state())).not.toEqual(last)
+      if (tracks.length > 2) expect(engine.state().queue).not.toEqual(order)
+    }
+    engine.toggleShuffle()
+    expect(engine.state().queue).toEqual(original)
+  })
+
+  it('leaves the Wave boundary to the generator', async () => {
+    const { engine, first } = setup()
+    engine.beginWave()
+    engine.appendWave([a])
+    await engine.step(1)
+    expect(queueNavigation(engine.state())).toMatchObject({ canPrevious: false, canNext: false })
+    first.emit({ type: 'ended' })
+    await tick()
+    expect(engine.state().phase).toBe('Ended')
+    expect(first.sessions).toHaveLength(1)
   })
 
   it('restores queue occurrence, shuffle, repeat, mute and position without creating an adapter', async () => {

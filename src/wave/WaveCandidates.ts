@@ -5,6 +5,7 @@ import { normalized } from '../recommendations/recordings'
 import { topAffinity, type WaveProfile } from './WaveProfile'
 
 export interface WaveSources {
+  refine?(track: LibraryTrack): LibraryTrack
   library(): { tracks: LibraryTrack[]; historyEnabled: boolean }
   playable(providerId: string): boolean
   catalogs(): string[]

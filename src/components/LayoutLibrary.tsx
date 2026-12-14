@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Copy, Download, Pencil, Trash2, Upload } from 'lucide-react'
 import { locale } from '../renderer/language'
-import { deleteFullscreenLayout, saveFullscreenLayout, selectFullscreenLayout, useFullscreenLayouts } from '../store/fullscreenLayouts'
+import { deleteFullscreenLayout, layoutPresetSelection, saveFullscreenLayout, selectFullscreenLayout, useFullscreenLayouts } from '../store/fullscreenLayouts'
 import { layoutPresets } from '../types/fullscreenLayout'
 
 export const lt = (ru: string, en: string) => locale() === 'en' ? en : ru
@@ -25,7 +25,7 @@ export function LayoutLibrary({ openEditor }: { openEditor: () => void }) {
         const id = event.currentTarget.value
         void change(() => selectFullscreenLayout(id))
       }}>
-        <optgroup label={lt('Пресеты', 'Presets')}>{layoutPresets.map(preset => <option key={preset}>{preset}</option>)}</optgroup>
+        <optgroup label={lt('Пресеты', 'Presets')}>{layoutPresets.map(preset => <option key={preset} value={layoutPresetSelection(preset)}>{preset}</option>)}</optgroup>
         {!!layouts.length && <optgroup label="Custom">{layouts.map(layout => <option key={layout.id} value={layout.id}>{layout.name}</option>)}</optgroup>}
       </select>
     </label>

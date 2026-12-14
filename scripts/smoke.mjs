@@ -14,18 +14,26 @@ const likesOnly = process.argv.includes('--soundcloud-likes')
 const reportOnly = process.argv.includes('--soundcloud-playlist-report')
 const favoritesOnly = process.argv.includes('--favorites-view')
 const statistics = process.argv.includes('--statistics')
+const effects = process.argv.includes('--effects')
+const videoThemes = process.argv.includes('--video-themes')
 const customThemes = process.argv.includes('--custom-themes')
 const themeTransition = process.argv.includes('--theme-transition')
 const motion = process.argv.includes('--motion')
 const overlay = process.argv.includes('--overlay')
 const layout = process.argv.includes('--layout')
+const metadata = process.argv.includes('--metadata')
+const lyrics = process.argv.includes('--lyrics')
+const lyricsAi = process.argv.includes('--lyrics-ai')
 const wave = process.argv.includes('--wave')
 const soundCloud = process.argv.includes('--soundcloud') || process.argv.includes('--soundcloud-live') || recommendations || likesOnly || reportOnly || wave
 const zapret = process.argv.includes('--zapret') || process.argv.includes('--zapret-live')
-const test = statistics ? '../tests/statistics-electron.mjs' : customThemes ? '../tests/custom-themes-electron.mjs'
+const test = effects ? '../tests/effects-electron.mjs' : videoThemes ? '../tests/video-themes-electron.mjs' : statistics ? '../tests/statistics-electron.mjs' : customThemes ? '../tests/custom-themes-electron.mjs'
   : themeTransition ? '../tests/theme-transition-electron.mjs'
   : motion ? '../tests/motion-electron.mjs'
   : layout ? '../tests/layout-electron.mjs'
+  : metadata ? '../tests/metadata-electron.mjs'
+  : lyrics ? '../tests/lyrics-electron.mjs'
+  : lyricsAi ? '../tests/lyrics-ai-electron.mjs'
   : overlay ? '../tests/overlay-electron.mjs'
   : zapret ? '../tests/zapret-electron.mjs' : soundCloud ? '../tests/soundcloud-electron.mjs' : '../tests/launch.mjs'
 await writeFile(join(harness, 'main.mjs'), 'import ' + JSON.stringify(new URL(test, import.meta.url).href))
@@ -48,12 +56,14 @@ async function launch(overrides, deadline) {
 try {
   if (!likesOnly) {
     process.exitCode = await launch({ LUMEN_TEST_LIKES: '', LUMEN_TEST_FAVORITES_VIEW: favoritesOnly ? 'check' : '' },
-      zapret ? 115000 : recommendations ? 175000 : soundCloud ? 85000 : 35000)
+      effects || videoThemes ? 90000 : zapret ? 115000 : recommendations ? 175000 : soundCloud ? 85000 : lyricsAi ? 90_000 : 35000)
   }
   if (!process.exitCode && !soundCloud && !zapret && !themeTransition) {
-    process.exitCode = await launch(customThemes ? { LUMEN_TEST_CUSTOM_THEMES: 'restart' }
+    process.exitCode = await launch(effects ? { LUMEN_TEST_EFFECTS_RESTART: '1' } : videoThemes ? { LUMEN_TEST_VIDEO_RESTART: '1' } : customThemes ? { LUMEN_TEST_CUSTOM_THEMES: 'restart' }
       : statistics ? { LUMEN_TEST_STATISTICS: 'restart' } : motion ? { LUMEN_TEST_MOTION: 'restart' }
         : overlay ? { LUMEN_TEST_OVERLAY: 'restart' } : layout ? { LUMEN_TEST_LAYOUT: 'restart' }
+          : metadata ? { LUMEN_TEST_METADATA_RESTART: '1' }
+          : lyrics ? { LUMEN_TEST_LYRICS_RESTART: '1' } : lyricsAi ? { LUMEN_TEST_LYRICS_AI_RESTART: '1' }
         : favoritesOnly ? { LUMEN_TEST_FAVORITES_VIEW: 'restart' } : { LUMEN_TEST_LOCAL_RESTART: '1' }, 15000)
   }
   if (!process.exitCode && soundCloud && !live && !reportOnly && !wave) {

@@ -41,9 +41,10 @@ describe('library and migrations', () => {
     library.save(song)
     migrate(db)
     expect(library.count()).toBe(1)
-    db.exec('PRAGMA user_version=17')
+    const futureVersion = migrations.length + 1
+    db.exec(`PRAGMA user_version=${futureVersion}`)
     expect(() => migrate(db)).toThrow(/новая|новую|новая версия/u)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(17)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(futureVersion)
     expect(library.count()).toBe(1)
   })
 

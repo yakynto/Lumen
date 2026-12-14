@@ -65,6 +65,7 @@ try {
     ${ready}
     const status = await window.lumen.status()
     const statistics = await window.lumen.statistics('week')
+    const recognition = await window.lumen.lyricsRecognition.state()
     const recommendations = await window.lumen.recommendations('cached')
     const heading = document.querySelector('h1')?.textContent
     const recommendationsHeading = document.querySelector('#recommendations-heading')?.textContent
@@ -91,7 +92,7 @@ try {
       fullscreenStyle: 'ambient-glow', fullscreenBackgroundSource: 'theme',
       fullscreenGlowIntensity: 74, fullscreenGlowSize: 140, fullscreenGlowBlur: 125 })
     return { heading, recommendationsHeading, recommendationMode: recommendations.mode, importDialog, likesLabel,
-      invalidPlaylist, invalidLikes, status, settings, statistics }
+      invalidPlaylist, invalidLikes, status, settings, statistics, recognition }
   })()`)
   assert.equal(initial.heading, 'Главная')
   assert.equal(initial.recommendationsHeading, 'Рекомендации')
@@ -104,6 +105,9 @@ try {
   assert.equal(initial.status.trackCount, 0)
   assert.equal(initial.statistics.metrics.plays, 0)
   assert.equal(initial.statistics.hours.length, 24)
+  assert.equal(initial.recognition.available, process.platform === 'win32' && process.arch === 'x64')
+  assert.equal(initial.recognition.settings.enabled, false)
+  assert.equal(initial.recognition.models.every(model => !model.ready), true)
   assert.equal(initial.status.systemLogin, process.platform === 'win32')
   assert.deepEqual(initial.status.providers.map(item => item.id), ['local', 'soundcloud'])
   assert.equal(initial.settings.minimizeToTray, true)

@@ -63,8 +63,8 @@ app.once('browser-window-created', (_event, win) => {
           await writeFile(process.env.LUMEN_TEST_SCREENSHOT.replace(/\.png$/, '-standard.png'), (await contents.capturePage()).toPNG())
         }
         const categories = await read("Array.from(document.querySelectorAll('.settings-index button'), button => button.dataset.category)")
-        assert.deepEqual(categories, ['general', 'appearance', 'motion', 'playback', 'fullscreen', 'overlay', 'wave', 'local',
-          'providers', 'shortcuts', 'statistics', 'zapret', 'data'])
+        assert.deepEqual(categories, ['general', 'appearance', 'motion', 'effects', 'playback', 'fullscreen', 'overlay', 'wave', 'local',
+          'metadata', 'lyrics', 'providers', 'shortcuts', 'statistics', 'zapret', 'data'])
         for (const id of categories) {
           await click('[data-category="' + id + '"]')
           assert.deepEqual(await read("Array.from(document.querySelectorAll('.settings-content > .settings-group:not([hidden])'), node => node.id)"),
@@ -131,12 +131,22 @@ app.once('browser-window-created', (_event, win) => {
             { kind: 'createPlaylist', name: 'Проверка карточек' }]) await window.lumen.updateLibrary(action)
           window.dispatchEvent(new Event('focus'))
         })()`)
+        await click('[data-category="effects"]')
+        await click('[data-preset="Winter"]')
+        await click('[data-fx-link]')
+        await wait("!!document.querySelector('.fx-scene')?.width")
         for (const [index, selectedTheme] of [[1, theme], [2, legacy], [1, theme]]) {
           await click('.nav-item[aria-label="Настройки"]')
           await click('[data-category="appearance"]')
           await click(`.custom-theme-card:nth-child(${index}) .custom-theme-select`)
           await wait(`document.documentElement.dataset.theme === '${selectedTheme.id}' &&
             !document.documentElement.hasAttribute('data-theme-changing')`)
+          if (index === 2) {
+            await click('[data-category="effects"]')
+            await click('[data-preset="Deep Space"]')
+          } else {
+            assert.ok(await read('window.lumen.settings().then(s => s.effects.mix.layers.Snowfall.enabled)'))
+          }
           await click('.nav-item[aria-label="Локальная музыка"]')
           await wait("!!document.querySelector('.track-menu-anchor > button')")
           await click('.track-menu-anchor > button')

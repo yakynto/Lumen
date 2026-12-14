@@ -14,19 +14,32 @@ export class LocalAudio implements PlaybackAdapter {
     const audio = this.element
     for (const name of ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked']) {
       audio.addEventListener(name, () => {
-        this.sample(name === 'timeupdate' && !audio.seeking && (!audio.paused || audio.ended), name === 'seeked')
+        this.sample(name === 'timeupdate' && (!audio.paused || audio.ended), name === 'seeked')
       })
     }
-    audio.onplaying = () => emit({ type: 'playing' })
-    audio.onpause = () => { if (audio.paused && !audio.ended) emit({ type: 'paused' }) }
-    audio.onwaiting = () => { if (!audio.paused) emit({ type: 'buffering' }) }
+    audio.onplaying = () => {
+      this.sample(false)
+      emit({ type: 'playing' })
+    }
+    audio.onpause = () => {
+      if (audio.paused && !audio.ended) {
+        this.sample(false)
+        emit({ type: 'paused' })
+      }
+    }
+    audio.onwaiting = () => {
+      if (!audio.paused) {
+        this.sample(false)
+        emit({ type: 'buffering' })
+      }
+    }
     audio.onended = () => emit({ type: 'ended' })
     audio.onerror = () => emit({ type: 'error', message: 'Не удалось прочитать или декодировать аудио.' })
   }
 
   private sample(playing: boolean, seeked = false) {
     const audio = this.element
-    if (Number.isFinite(audio.duration)) this.emit({
+    if (!audio.seeking && Number.isFinite(audio.duration)) this.emit({
       type: 'time', position: audio.currentTime * 1000, duration: audio.duration * 1000,
       ...(playing ? {} : { sample: false }), ...(seeked ? { discontinuity: true } : {}),
     })
@@ -34,7 +47,7 @@ export class LocalAudio implements PlaybackAdapter {
 
   setSpeed(rate: PlaybackRate, preservePitch: boolean): void {
     const audio = this.element
-    if (audio.playbackRate !== rate && !audio.paused && !audio.seeking) this.sample(true)
+    if (audio.playbackRate !== rate && !audio.paused) this.sample(true)
     audio.defaultPlaybackRate = rate
     audio.playbackRate = rate
     if ('preservesPitch' in audio) audio.preservesPitch = preservePitch

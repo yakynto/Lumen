@@ -32,6 +32,7 @@ const english: Record<string, string> = {
   'Добавить все треки в любимые': 'Add all tracks to favorites',
   'Добавить все треки в любимые?': 'Add all tracks to favorites?',
   'Выбрать треки': 'Select tracks',
+  'Вид локальной музыки': 'Local music view',
   'Вид любимых треков': 'Favorites view',
   'Список': 'List View',
   'Сетка': 'Grid View',
@@ -322,6 +323,7 @@ const english: Record<string, string> = {
   "Выключить звук": "Mute",
   "Громкость": "Volume",
   "Очередь ·": "Queue ·",
+  "К текущему треку": "Go to current track",
   "Очистить": "Clear",
   "Перетащить": "Drag to reorder",
   "Убрать из очереди ·": "Remove from queue ·",
@@ -422,7 +424,25 @@ const english: Record<string, string> = {
   "Введите полную ссылку https://soundcloud.com/…": "Enter the full https://soundcloud.com/… link.",
   "Нужна публичная ссылка на трек или плейлист вида soundcloud.com/автор/название.": "Use a public SoundCloud track or playlist link.",
   "Плейлист слишком велик или недоступен.": "The playlist is too large or unavailable.",
-  "Статистика": "Statistics"
+  "Статистика": "Statistics",
+  "Текст песни": "Lyrics",
+  "Закрыть текст песни": "Close lyrics",
+  "Синхронизированный текст": "Synced lyrics",
+  "Синхронизированный текст найден": "Synced lyrics found",
+  "Найден обычный текст": "Plain lyrics found",
+  "Инструментальная композиция": "Instrumental track",
+  "Текст для этой версии не найден": "Lyrics for this version were not found",
+  "Не удалось подключиться к источнику текстов": "Could not reach the lyrics provider",
+  "Поиск текста…": "Looking up lyrics…",
+  "Импорт TXT / LRC": "Import TXT / LRC",
+  "Не удалось прочитать TXT или LRC.": "Could not read the TXT or LRC file.",
+  "Не удалось импортировать текст.": "Could not import lyrics.",
+  "Не удалось сохранить смещение.": "Could not save the timing offset.",
+  "Смещение текста": "Lyrics timing offset",
+  "Текст раньше на 100 мс": "Show lyrics 100 ms earlier",
+  "Текст позже на 100 мс": "Show lyrics 100 ms later",
+  "Сбросить смещение": "Reset timing offset",
+  "{offset} мс": "{offset} ms"
 }
 
 export const locale = () => document.documentElement.lang === 'en' ? 'en' : 'ru'

@@ -91,7 +91,7 @@ window.addEventListener('message', event => {
         } else if (name === 'PAUSE') {
           api.isPaused(paused => {
             if (!paused || stopped) return
-            send('PAUSE')
+            send('PAUSE', data?.currentPosition)
             if (confirmingPause) { confirmingPause = false; send('pausedAck') }
           })
         } else {

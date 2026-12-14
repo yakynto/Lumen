@@ -67,14 +67,14 @@
 
 .track-card.is-current > strong,
 .search-track-covers .is-current .search-track-copy > strong { color: var(--accent); }
-:root[data-motion-track] :is(.track-card > strong, .search-track-covers .search-track-copy > strong) {
+:root[data-motion-track]:not([data-theme-changing]) :is(.track-card > strong, .search-track-covers .search-track-copy > strong) {
   transition: color var(--motion-cover) var(--motion-easing);
 }
 :root[data-motion-track] .current-cover-meter,
 :root[data-motion-glow] .current-cover-halo {
   transition: opacity var(--motion-cover) var(--motion-easing);
 }
-:root[data-motion-glow] .current-cover-effect {
+:root[data-motion-glow]:not([data-theme-changing]) .current-cover-effect {
   transition: --current-artwork-color var(--motion-artwork-color) var(--motion-easing);
 }
 @starting-style {

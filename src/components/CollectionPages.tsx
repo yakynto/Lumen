@@ -1,15 +1,16 @@
 import { countLabel, locale, t } from '../renderer/language'
 import { useMemo, useState } from 'react'
-import { FolderOpen, History, ImagePlus, LayoutGrid, List, ListChecks, ListEnd, ListMusic, ListPlus, Music2, Pencil, Play, RefreshCw, Shuffle, Trash2, X } from 'lucide-react'
+import { FolderOpen, History, ImagePlus, ListChecks, ListEnd, ListMusic, ListPlus, Music2, Pencil, Play, RefreshCw, Shuffle, Trash2, X } from 'lucide-react'
 import { profileLink } from '../providers/soundcloud/links'
 import { canPlay, playback } from '../store/usePlayback'
 import { useLibrary } from '../store/useLibrary'
 import { usePreferences } from '../store/preferences'
-import { favoritesSorts, type AppSettings } from '../types/settings'
+import { favoritesSorts } from '../types/settings'
 import type { HistoryEntry, LibrarySnapshot, LibraryTrack, Playlist } from '../types/library'
 import { trackKey } from '../types/track'
 import { PageHeader } from './LibraryPages'
 import { PlaylistMenu } from './PlaylistMenu'
+import { TrackViewSwitch } from './TrackViewSwitch'
 import { SearchTrackList } from './SearchTrackList'
 import { SoundCloudPlaylistDialog } from './SoundCloudPlaylistDialog'
 import { TrackList, TrackMenu, type TrackActions } from './TrackList'
@@ -46,11 +47,6 @@ export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
   const { selection, chosen, selectButton, selectAll, clearSelection, exitSelection, toggleSelection } = useTrackSelection(favorites, rows)
   const empty = favorites.length ? t("Треки не найдены") : t("Здесь появятся отмеченные треки")
 
-  function changeView(next: AppSettings['favoritesView']) {
-    if (view === next) return
-    void save({ favoritesView: next }).catch(() => useLibrary.setState({ message: t('Не удалось сохранить изменения.') }))
-  }
-
   async function removeChosen() {
     if (removing || !chosen.length || !window.confirm(t('Убрать из любимых: {tracks}? Треки останутся в медиатеке и плейлистах.', {
       tracks: countLabel(chosen.length),
@@ -78,14 +74,7 @@ export function FavoritesPage({ tracks, actions, selected }: TrackPageProps) {
       </select>
       <button ref={selectButton} type="button" className="button" aria-pressed={selection.active} disabled={!favorites.length && !selection.active}
         onClick={toggleSelection}><ListChecks size={15} />{t('Выбрать треки')}</button>
-      <div className="favorite-view-switch" role="group" aria-label={t('Вид любимых треков')}>
-        <button type="button" className="button" aria-pressed={view === 'list'} onClick={() => changeView('list')}>
-          <List size={15} aria-hidden="true" />{t('Список')}
-        </button>
-        <button type="button" className="button" aria-pressed={view === 'grid'} onClick={() => changeView('grid')}>
-          <LayoutGrid size={15} aria-hidden="true" />{t('Сетка')}
-        </button>
-      </div>
+      <TrackViewSwitch setting="favoritesView" label={t('Вид любимых треков')} />
     </div>
     {chosen.length > 0 && <div className="toolbar favorite-selection-bar">
       <span role="status">{t('Выбрано: {tracks}', { tracks: countLabel(chosen.length) })}</span>

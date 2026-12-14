@@ -1,4 +1,5 @@
 import { countLabel, t } from '../renderer/language'
+import { displayTrack } from './metadata'
 import { create } from 'zustand'
 import type { StartupStatus } from '../types/desktop'
 import type { BatchImportResult, DropEvent, ImportProgress, LibraryAction, LibrarySnapshot } from '../types/library'
@@ -29,7 +30,7 @@ export const useLibrary = create<State>((set, get) => ({
   refresh: async () => {
     try {
       const [status, library] = await Promise.all([window.lumen.status(), window.lumen.library()])
-      set({ status, library })
+      set({ status, library: { ...library, tracks: library.tracks.map(displayTrack) } })
     } catch {
       set({ message: t("Не удалось прочитать медиатеку.") })
     }
@@ -157,7 +158,7 @@ function preserveMissing(snapshot: LibrarySnapshot, previous: LibrarySnapshot): 
   const missing = new Set(previous.tracks.filter(track => track.missing).map(trackKey))
   const folders = new Set(previous.folders.filter(folder => folder.missing).map(folder => folder.id))
   return { ...snapshot, tracks: snapshot.tracks.map(track =>
-    missing.has(trackKey(track)) ? { ...track, missing: true } : track),
+    displayTrack(missing.has(trackKey(track)) ? { ...track, missing: true } : track)),
   folders: snapshot.folders.map(folder => folders.has(folder.id) ? { ...folder, missing: true } : folder) }
 }
 

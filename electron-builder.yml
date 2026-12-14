@@ -9,11 +9,14 @@ files:
   - dist/renderer/**/*
   - dist/Inter-LICENSE.txt
   - dist/Lucide-LICENSE.txt
+  - dist/YAML-LICENSE.txt
   - package.json
 asar: true
 extraResources:
   - from: build/lumen.ico
     to: lumen.ico
+  - from: dist/lyrics-native/Release
+    to: lyrics-native/Release
 npmRebuild: false
 win:
   target: nsis

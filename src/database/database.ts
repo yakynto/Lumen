@@ -138,6 +138,62 @@ export const migrations = [
      id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL CHECK(json_valid(value))
    ) STRICT;`,
   `ALTER TABLE statistics_sessions ADD COLUMN media_ms INTEGER CHECK(media_ms >= 0);`,
+  `CREATE TABLE track_lyrics (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL,
+     offset_ms INTEGER NOT NULL DEFAULT 0 CHECK(offset_ms BETWEEN -30000 AND 30000),
+     format TEXT CHECK(format IN ('txt','lrc')), content TEXT,
+     CHECK((format IS NULL) = (content IS NULL)),
+     PRIMARY KEY(provider_id,track_id),
+     FOREIGN KEY(provider_id,track_id) REFERENCES tracks(provider_id,track_id) ON DELETE CASCADE
+   ) STRICT, WITHOUT ROWID;
+   CREATE TABLE lyrics_lookup_cache (
+     provider TEXT NOT NULL, signature TEXT NOT NULL,
+     status TEXT NOT NULL CHECK(status IN ('not-found','instrumental')), expires_at INTEGER NOT NULL,
+     PRIMARY KEY(provider,signature)
+   ) STRICT, WITHOUT ROWID;
+   CREATE INDEX lyrics_lookup_expiry ON lyrics_lookup_cache(expires_at);`,
+  `CREATE TABLE lyrics_recognition (
+     provider_id TEXT NOT NULL CHECK(provider_id='local'), track_id TEXT NOT NULL,
+     file_identity TEXT NOT NULL, language TEXT NOT NULL, lines TEXT NOT NULL CHECK(json_valid(lines)),
+     PRIMARY KEY(provider_id,track_id),
+     FOREIGN KEY(provider_id,track_id) REFERENCES tracks(provider_id,track_id) ON DELETE CASCADE
+   ) STRICT, WITHOUT ROWID;
+   CREATE TABLE lyrics_recognition_settings (
+     id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL CHECK(json_valid(value))
+   ) STRICT;`,
+  `CREATE TABLE lyrics_provider_cache (
+     source TEXT NOT NULL, signature TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)),
+     searched_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+     PRIMARY KEY(source,signature)
+   ) STRICT, WITHOUT ROWID;
+   CREATE INDEX lyrics_provider_expiry ON lyrics_provider_cache(expires_at);
+   CREATE TABLE lyrics_variant_preferences (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL, variant TEXT NOT NULL,
+     offset_ms INTEGER CHECK(offset_ms BETWEEN -30000 AND 30000),
+     PRIMARY KEY(provider_id,track_id,variant),
+     FOREIGN KEY(provider_id,track_id) REFERENCES tracks(provider_id,track_id) ON DELETE CASCADE
+   ) STRICT, WITHOUT ROWID;
+   CREATE TABLE lyrics_selected_variant (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL, variant TEXT NOT NULL,
+     query TEXT CHECK(json_valid(query)),
+     PRIMARY KEY(provider_id,track_id),
+     FOREIGN KEY(provider_id,track_id) REFERENCES tracks(provider_id,track_id) ON DELETE CASCADE
+   ) STRICT, WITHOUT ROWID;
+   CREATE TABLE lyrics_personal (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)),
+     PRIMARY KEY(provider_id,track_id),
+     FOREIGN KEY(provider_id,track_id) REFERENCES tracks(provider_id,track_id) ON DELETE CASCADE
+   ) STRICT, WITHOUT ROWID;`,
+  `CREATE TABLE track_metadata (
+     provider_id TEXT NOT NULL, track_id TEXT NOT NULL,
+     signature TEXT, checked INTEGER, expires INTEGER,
+     candidates TEXT CHECK(json_valid(candidates)), failed TEXT CHECK(json_valid(failed)),
+     automatic TEXT CHECK(json_valid(automatic)), manual TEXT CHECK(json_valid(manual)),
+     PRIMARY KEY(provider_id,track_id)
+   ) STRICT, WITHOUT ROWID;
+   CREATE VIEW resolved_metadata AS
+     SELECT provider_id, track_id, coalesce(manual, automatic) AS info FROM track_metadata
+     WHERE coalesce(manual, automatic) IS NOT NULL AND json_type(coalesce(manual, automatic))='object';`,
 ] as const
 
 export function migrate(db: DatabaseSync, steps: readonly string[] = migrations): void {

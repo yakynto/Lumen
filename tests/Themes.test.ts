@@ -4,6 +4,7 @@ import { ThemeRegistry } from '../src/themes/ThemeRegistry'
 import { defaults, settingsWith } from '../src/types/settings'
 import { defaultInterfaceColors, defaultThemePhoto, parseThemeDraft, type CustomTheme } from '../src/types/customTheme'
 import { interfacePalette, photoPalette, storedPhotoPalette } from '../src/themes/photoPalette'
+import { animationLimit, mediaLimit, videoDefaults } from '../src/types/themeMedia'
 import { analyzePhoto } from '../src/themes/photoAnalysis'
 
 function luminance(hex: string) {
@@ -20,6 +21,19 @@ function contrast(foreground: string, background: string) {
 }
 
 describe('themes', () => {
+  it('round-trips wallpaper video settings while rejecting untrusted paths and invalid limits', () => {
+    const draft = { name: 'Film', imageHash: 'a'.repeat(64), photo: defaultThemePhoto, accent: null }
+    const video = { ...videoDefaults, kind: 'mp4', hash: 'b'.repeat(64), size: mediaLimit, placement: 'both',
+      rate: 1.25, quality: 'ultra', dynamic: true }
+    expect(parseThemeDraft({ ...draft, video: { ...video, path: 'untrusted' } })).toEqual({ ...draft, video })
+    expect(parseThemeDraft({ ...draft, solid: true }).solid).toBe(true)
+    expect(() => parseThemeDraft({ ...draft, solid: true, video })).toThrow()
+    for (const patch of [{ hash: '../test' }, { kind: 'avi' }, { size: mediaLimit + 1 }, { size: 0 },
+      { kind: 'gif', size: animationLimit + 1 }, { rate: .2 }, { rate: 2.01 }, { rate: NaN }, { quality: 'invalid' },
+      { placement: 'overlay' }, { paused: 1 }, { dynamic: 'yes' }, { pauseHidden: null }]) {
+      expect(() => parseThemeDraft({ ...draft, video: { ...video, ...patch } })).toThrow()
+    }
+  })
   it('defaults legacy wallpaper effects and validates newly saved values', () => {
     const raw = { name: 'Photo', imageHash: 'a'.repeat(64), accent: null, photo: { enabled: true,
       blur: 8, darken: 20, transparency: 15, panels: 25, saturation: 100, scale: 100, x: 50, y: 50 } }

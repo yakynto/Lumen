@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { builtinLayout, layoutFile, layoutParts, layoutPresets, readLayoutDesign, readLayoutFile } from '../src/types/fullscreenLayout'
+import { builtinLayout, layoutFile, layoutParts, layoutPresets, readLayoutDesign, readLayoutFile, readNamedLayout } from '../src/types/fullscreenLayout'
 import { defaults } from '../src/types/settings'
 import { gridSizes, layoutBox, moveBoxes, percentGrid, resizeBox, resolvedItem, snapAxis, withBuiltinLayout } from '../src/renderer/layoutGeometry'
 
@@ -10,6 +10,17 @@ describe('Lumen Layout documents', () => {
       artist: { group: 'identity', hidden: true, fontSize: 24 },
     } } }
     expect(readLayoutFile(JSON.parse(JSON.stringify(layoutFile(document))))).toEqual(document)
+  })
+
+  it('round-trips layout typography and keeps older profiles free of the lyrics panel by default', () => {
+    const design = { ...builtinLayout('Lyrics'), items: { lyrics: { width: 52, height: 74,
+      alignment: 'center' as const, inactiveColor: '#aa88bb', color: '#ffffff', lineHeight: 1.5, fontSize: 36, opacity: 85 } } }
+    expect(readLayoutDesign(design)).toEqual(design)
+    const old = { id: 'Lyrics', name: 'Previous custom layout', design: { base: 'Classic' as const, items: {} } }
+    expect(readNamedLayout(old)).toEqual(old)
+    for (const preset of ['Classic', 'Horizontal', 'Minimal', 'Cinematic'] as const) {
+      expect(resolvedItem(builtinLayout(preset), 'lyrics').hidden).toBe(true)
+    }
   })
 
   it('distinguishes existing Classic-based layouts from ones that follow native Classic', () => {
@@ -31,6 +42,26 @@ describe('Lumen Layout documents', () => {
     expect(resolvedItem(withBuiltinLayout(derived, defaults, area), 'logo').y).toBe(1.5)
   })
 
+  it('keeps saved adaptive presets on their original frames and round-trips the new defaults with edits', () => {
+    const area = { width: 1280, height: 720 }
+    const original = readLayoutDesign({ base: 'Minimal', adaptive: true, items: {} })
+    const previous = withBuiltinLayout(original, defaults, area)
+    expect(resolvedItem(previous, 'volume').hidden).toBe(true)
+    expect(resolvedItem(previous, 'play').y).toBeLessThan(resolvedItem(previous, 'progress').y)
+    for (const base of ['Horizontal', 'Minimal', 'Cinematic'] as const) {
+      const design = { ...builtinLayout(base), items: { favorite: { x: 17, hidden: true }, title: { fontSize: 24 } } }
+      const saved = readLayoutFile(layoutFile({ name: 'Evening', design })).design
+      expect(saved).toEqual(design)
+      const next = withBuiltinLayout(saved, defaults, area)
+      expect(resolvedItem(next, 'volume').hidden).toBe(false)
+      expect(resolvedItem(next, 'favorite')).toMatchObject({ x: 17, hidden: true })
+      expect(resolvedItem(next, 'title').fontSize).toBe(24)
+    }
+    expect(() => readLayoutDesign({ ...original, presetVersion: 3 })).toThrow()
+    expect(() => readLayoutDesign({ ...builtinLayout('Lyrics'), presetVersion: 2 })).toThrow()
+    expect(() => readLayoutDesign({ base: 'Minimal', items: {}, presetVersion: 2 })).toThrow()
+  })
+
   it.each([
     { title: { color: 'var(--accent)' } }, { favorite: { x: Infinity } }, { cover: { width: 900 } },
     { title: { locked: 'true' } }, { progress: { thickness: 0 } }, { script: { name: 'x' } },
@@ -42,13 +73,16 @@ describe('Lumen Layout documents', () => {
 
 describe('Lumen Layout geometry', () => {
   it('fits the visible adaptive preset elements into intentional, non-overlapping groups', () => {
-    const areas = [[440, 340], [680, 460], [1280, 670], [1920, 1028], [3440, 1390], [600, 900]]
+    const areas = [[440, 340], [610, 840], [620, 480], [680, 460], [810, 500], [985, 610], [990, 610],
+      [1280, 670], [1920, 1028], [3440, 1390], [5120, 1440], [600, 900]]
     const appearances = [
       defaults,
+      { ...defaults, fullscreenText: 50, fullscreenControls: 150, fullscreenCover: 50 },
+      { ...defaults, fullscreenText: 150, fullscreenControls: 50, fullscreenCover: 150 },
       { ...defaults, fullscreenScale: 65, fullscreenText: 150, fullscreenCover: 80, fullscreenProgress: 50 },
       { ...defaults, fullscreenScale: 150, fullscreenText: 150, fullscreenCover: 150, fullscreenControls: 150, fullscreenProgress: 150 },
     ]
-    for (const base of ['Horizontal', 'Minimal', 'Cinematic'] as const) {
+    for (const base of ['Horizontal', 'Minimal', 'Cinematic', 'Lyrics'] as const) {
       for (const [width, height] of areas as [number, number][]) for (const appearance of appearances) {
         const area = { width, height }
         const design = withBuiltinLayout(builtinLayout(base), appearance, area)

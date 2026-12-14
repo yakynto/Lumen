@@ -273,6 +273,25 @@ app.once('browser-window-created', (_event, win) => {
         await wait("document.querySelector('.statistics-ring')")
         assert.equal(await read("document.querySelectorAll('.statistics-comparison').length"), period === 'all' ? 0 : 8)
       }
+      contents.debugger.attach('1.3')
+      try {
+        const main = "document.querySelector('.main-view')"
+        for (const index of [0, 1]) {
+          const field = "document.querySelectorAll('.statistics-controls select')[" + index + "]"
+          await read(field + ".scrollIntoView({block:'center', behavior:'instant'})")
+          await delay(200)
+          const before = await read(main + '.scrollTop')
+          const value = await read(field + '.value')
+          const rect = await read(field + '.getBoundingClientRect().toJSON()')
+          await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel',
+            x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2), deltaX: 0, deltaY: 120 })
+          await wait(main + '.scrollTop > ' + before + ' && ' + main + '.scrollTop < ' + (before + 110))
+          await wait(main + '.scrollTop >= ' + (before + 115))
+          assert.equal(await read(field + '.value'), value)
+        }
+        await read(main + '.scrollTop = 0')
+        console.log('PASS · Smooth wheel over both activity selectors preserves their values')
+      } finally { contents.debugger.detach() }
       await read(`(() => {
         const select = document.querySelector('.statistics-controls select')
         select.value = 'month'

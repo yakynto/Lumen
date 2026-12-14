@@ -8,9 +8,9 @@ import { Cover, duration, IconButton, ProviderIcon } from './ui'
 import { TrackMenu, type TrackActions, type TrackSelection } from './TrackList'
 import { TrackCardCover } from './TrackCardCover'
 
-export function SearchTrackList({ tracks, actions, selected, loading, onHide, selection, layout = 'list', label = t("Результаты поиска"),
+export function SearchTrackList({ tracks, queue = tracks, actions, selected, loading, onHide, selection, layout = 'list', label = t("Результаты поиска"),
   loadingLabel = t("Поиск…") }: {
-  tracks: LibraryTrack[]; actions: TrackActions; selected: string | null; loading: boolean
+  tracks: LibraryTrack[]; queue?: LibraryTrack[]; actions: TrackActions; selected: string | null; loading: boolean
   onHide?: (track: LibraryTrack) => void; selection?: TrackSelection; layout?: 'list' | 'covers'; label?: string; loadingLabel?: string
 }) {
   const current = useCurrentTrack()
@@ -33,7 +33,7 @@ export function SearchTrackList({ tracks, actions, selected, loading, onHide, se
           if (event.detail <= 1) selection.choose(key, event.shiftKey)
         } else if (playable) {
           if (active) playback.toggle()
-          else actions.play(track, tracks)
+          else actions.play(track, queue)
         } else if (selection) actions.select(track)
       }
       return <div key={key}
@@ -67,7 +67,7 @@ export function SearchTrackList({ tracks, actions, selected, loading, onHide, se
         </button>
         <IconButton icon={Heart} label={(track.favorite ? t("Убрать из любимых") : t("В любимые")) + ' · ' + track.title}
           aria-pressed={track.favorite} className="search-track-like" onClick={() => actions.favorite(track)} />
-        <TrackMenu track={track} actions={actions} queue={tracks} toggleCurrent={pausedAction} onHide={onHide} />
+        <TrackMenu track={track} actions={actions} queue={queue} toggleCurrent={pausedAction} onHide={onHide} />
       </div>
     })}
     {loading && <div role="status">
